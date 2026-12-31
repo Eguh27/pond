@@ -1,7 +1,29 @@
 # Pond
 
-Pond is a planned standalone native desktop AI agent workspace for orchestrating agents, tools, skills, tasks, automation, and isolated execution environments.
+Pond is a lightweight, native AI agent workspace built around your existing tools.
 
-**Status:** Phase 00 — Repository Foundation & Project Brief. No application code has been implemented yet.
+**Status:** Phase 04 Slice 1 — Native application foundation (`pond-core` + `pond-desktop`). No agent engine is connected yet.
 
-See the [Project Brief](docs/project-brief.md) for scope, preliminary architecture, platform targets, engineering principles, and open risks.
+## Development Setup (Linux)
+
+Prerequisites:
+- `rustup` (uses [rust-toolchain.toml](rust-toolchain.toml), pinned to `1.100.0`).
+- Linux desktop graphics and windowing libraries (`fontconfig`, `wayland`, `libxkbcommon`, `libxcb`, `libxkbcommon-x11`, Vulkan loader/driver) plus a Wayland or X11 session.
+
+Run tests and launch:
+
+```bash
+cargo test --workspace
+cargo run -p pond-desktop
+```
+
+*Note:* End-user packaging, Windows, and macOS builds are not yet verified.
+
+## Documentation
+
+- [Project Brief](docs/project-brief.md)
+- [Architecture Decisions](docs/architecture-decisions.md)
+- [Architecture Overview](docs/architecture-overview.md)
+- [External Tool Integration Boundaries](docs/tool-integration.md)
+- [Engineering Rules](docs/engineering-rules.md)
+- [Phase 04 Plan](docs/phase-04-plan.md)
