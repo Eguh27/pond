@@ -1,0 +1,8 @@
+[package]
+name = "pond-agent-adapter-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+agent-client-protocol = { version = "5.10.0", features = ["process", "stdio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
