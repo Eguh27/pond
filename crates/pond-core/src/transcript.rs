@@ -517,7 +517,7 @@ fn parse_text(
 /// Typed transcript parsing and persistence errors. Never echoes raw JSON lines or secrets.
 ///
 /// Append error variants distinguish:
-/// - `OpenFailed`: definite pre-mutation rejection before any record bytes were written.
+/// - `OpenFailed`: no transcript record bytes were written by the failing call and existing transcript bytes were not modified, though parent-directory creation (`create_dir_all`) may already have occurred (no general zero-filesystem-mutation guarantee).
 /// - `AppendWriteFailed`: write/flush failure where the file may contain partial trailing bytes.
 /// - `SyncFailed`: bytes were written and flushed, but `sync_all()` failed so durability is uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]

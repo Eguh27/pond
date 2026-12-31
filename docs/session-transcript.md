@@ -74,7 +74,7 @@ One JSONL file per `SessionId` at an explicit caller-supplied path (platform use
 - **Pure reducer vs. storage errors:** `Session::apply` performs zero filesystem I/O. Persistence failures never transition `Session` into `Error` or inject `SessionEvent::Failed`.
 - **Full existing-file validation before append:** `append_record` validates and serializes the record first, then inspects any existing file through the same bounded `inspect_transcript` parser used by `load_transcript` before opening for append. Wrong-session files, corrupt tails, missing trailing newlines, schema/duplicate/unknown errors, invalid sequences, and size overflows are rejected before mutation.
 - **Error distinctions:**
-  - `OpenFailed`: definite pre-mutation rejection (invalid path, directory, `create_dir_all`, or `OpenOptions::open`).
+  - `OpenFailed`: failure before any transcript record bytes are written (invalid path, directory, `create_dir_all`, or `OpenOptions::open`). Existing transcript bytes are not modified by the open failure, though parent-directory creation via `create_dir_all` may already have occurred; no general zero-filesystem-mutation guarantee is made.
   - `AppendWriteFailed`: `write_all` or `flush` failed; the file may contain partial trailing bytes.
   - `SyncFailed`: bytes were written and flushed, but `sync_all()` failed; durability is uncertain.
 - **Assumptions & limitations:** Single logical writer per transcript file (no cross-process locking); no universal append atomicity claim across filesystems/platforms; parent-directory `fsync` is not performed (no full crash-durability claim across sudden power loss); Windows and macOS behavior remain untested (`BLOCKED` / `UNVERIFIED`).

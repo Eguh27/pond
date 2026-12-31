@@ -222,7 +222,10 @@ fn inspect_transcript(
 ///
 /// Assumptions and guarantees:
 /// - Assumes a **single logical writer** per transcript file (no cross-process locking).
-/// - `OpenFailed` guarantees no record bytes were written by this call.
+/// - `OpenFailed` indicates no transcript record bytes were written by this call
+///   and existing transcript bytes were not modified by the open failure, though
+///   `create_dir_all` may already have created parent directories (no general
+///   zero-filesystem-mutation guarantee).
 /// - `AppendWriteFailed` indicates `write_all`/`flush` failed; the file may contain
 ///   partial trailing bytes.
 /// - `SyncFailed` indicates bytes were written and flushed, but `sync_all()` failed;
