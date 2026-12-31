@@ -1,6 +1,6 @@
 # Pond — Phase 04 Implementation Plan (Boundaries Only)
 
-**Status:** Phase 03 — Planning Only (**Not Implemented**)
+**Status:** Phase 04 — In Progress (Slice 1 and Slice 1.2 accepted on Linux; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 2–7 not started)
 
 Small, dependency-conscious implementation plan translating [architecture-decisions.md](architecture-decisions.md), [tool-integration.md](tool-integration.md), and [minimal-prototype-spec.md](minimal-prototype-spec.md) into a clean, TDD-backed vertical slice. **Do not copy spike code wholesale into production** without review, conformance to [engineering-rules.md](engineering-rules.md), and automated tests.
 
@@ -26,6 +26,7 @@ Execute incrementally with TDD for `pond-core` and bounded verification at each 
 - Open standalone native window (`Overview`, `Conversation`, `Settings` routes) with explicit `WindowOptions.app_id` (fixes Spike A empty Wayland `app_id`).
 - Define a small 3-tier neutral native design token struct (primitive → semantic → component), WCAG AA contrast targets, logical `Tab`/`Shift+Tab` focus order, `Escape` dismissal, `Ctrl+Q` quit, and AccessKit roles/labels.
 - **Done when:** Clean Linux build launches natively with route switching and non-empty Wayland `app_id`.
+- **Acceptance note:** Slice 1 (`d3d1a5e`) and Slice 1.2 visual refinement ([design-system.md](design-system.md)) passed Linux Wayland keyboard/runtime acceptance and human visual review. Direct automated pointer clicks remain `UNVERIFIED`; AT-SPI2/Orca and Windows 11 remain `BLOCKED`; macOS remains `UNVERIFIED`/`DEFERRED`. Execution remains host-environment only with no sandbox isolation (`ADR-004`), and Pond stays agent-independent with Goose as the initial adapter only (`ADR-002`).
 
 ### Slice 2 — Application State & Non-Secret Config (`pond-core`)
 - Pure-Rust state struct holding active route, workspace `cwd`, selected engine mode (`Mock` vs. `Goose` — explicit, never silent fallback), config path, and execution-context snapshot.
