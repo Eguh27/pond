@@ -120,7 +120,7 @@ impl AppState {
             if current_chars >= MAX_DRAFT_CHARS {
                 break;
             }
-            if ch.is_control() {
+            if ch.is_control() && ch != '\n' {
                 continue;
             }
             self.conversation_draft.push(ch);
@@ -131,6 +131,10 @@ impl AppState {
         if changed {
             self.send_notice_visible = false;
         }
+    }
+
+    pub fn append_newline(&mut self) {
+        self.append_draft("\n");
     }
 
     pub fn backspace_draft(&mut self) {
@@ -197,7 +201,7 @@ mod tests {
     #[test]
     fn draft_editing_filters_controls_and_supports_backspace_and_clear() {
         let mut state = AppState::new(None);
-        state.append_draft("hi\n\t!");
+        state.append_draft("hi\r\t\0!");
         assert_eq!(state.conversation_draft(), "hi!");
         assert!(state.has_draft());
 
@@ -207,6 +211,25 @@ mod tests {
         state.clear_draft();
         assert_eq!(state.conversation_draft(), "");
         assert!(!state.has_draft());
+    }
+
+    #[test]
+    fn draft_supports_multiline_newlines_and_rejects_blank_send() {
+        let mut state = AppState::new(None);
+        state.append_draft("line 1");
+        state.append_newline();
+        state.append_draft("line 2");
+        assert_eq!(state.conversation_draft(), "line 1\nline 2");
+
+        state.backspace_draft();
+        state.append_draft("3");
+        assert_eq!(state.conversation_draft(), "line 1\nline 3");
+
+        state.clear_draft();
+        state.append_newline();
+        state.append_draft("   ");
+        assert!(!state.attempt_send_draft());
+        assert!(!state.send_notice_visible());
     }
 
     #[test]
