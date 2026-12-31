@@ -5,6 +5,7 @@ mod session;
 mod session_event;
 mod state;
 mod transcript;
+mod transcript_store;
 
 pub use config::{CURRENT_SCHEMA_VERSION, ConfigError, ConfigSource, EngineMode, PondConfig};
 pub use config_store::{ConfigLoadOutcome, ConfigSaveOutcome, load_config, save_config};
@@ -21,4 +22,7 @@ pub use state::{AgentStatus, AppState, ExecutionContext, ExecutionMode};
 pub use transcript::{
     MAX_RECORD_BYTES, MAX_TRANSCRIPT_BYTES, TRANSCRIPT_SCHEMA_VERSION, TranscriptEntryKind,
     TranscriptError, TranscriptRecord,
+};
+pub use transcript_store::{
+    CorruptTailWarning, TranscriptLoadOutcome, append_record, load_transcript,
 };
