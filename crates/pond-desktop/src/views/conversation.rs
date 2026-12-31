@@ -4,9 +4,15 @@ use gpui::{
 };
 use pond_core::{AppState, Route};
 
-use crate::components::{page_heading, secondary_button};
+use crate::components::{
+    ghost_destructive_button, page_header, pond_mark_badge, unavailable_send_button,
+};
+use crate::icons::Icon;
 use crate::shell::PondShell;
-use crate::theme::{CONTENT_MAX_WIDTH, Theme};
+use crate::theme::{
+    COMPOSER_MAX_WIDTH, FONT_BODY, FONT_BODY_LINE_HEIGHT, FONT_CAPTION, FONT_PAGE_TITLE,
+    FONT_SECTION, Theme,
+};
 
 pub fn render_conversation(
     state: &AppState,
@@ -23,21 +29,21 @@ pub fn render_conversation(
     let status_text = if show_send_notice {
         "No agent connected yet — draft kept locally."
     } else {
-        "Local draft only · No agent connected"
+        "No agent connected · Shift+Enter for newline"
     };
     let status_color = if show_send_notice {
-        theme.accent_subtle
+        theme.text_accent
     } else {
         theme.text_muted
     };
 
     let composer_border = if is_composer_focused {
-        theme.border_focus
+        theme.focus_ring
     } else {
-        theme.border_subtle
+        theme.border_strong
     };
 
-    let mut footer_actions = div()
+    let mut composer_actions = div()
         .flex()
         .flex_shrink_0()
         .flex_row()
@@ -45,9 +51,10 @@ pub fn render_conversation(
         .gap(px(theme.space_2));
 
     if has_draft {
-        footer_actions = footer_actions.child(secondary_button(
+        composer_actions = composer_actions.child(ghost_destructive_button(
             "composer-clear",
             "Clear",
+            Icon::Trash,
             "Clear local draft",
             theme,
             cx.listener(|this, _, window, cx| {
@@ -59,9 +66,9 @@ pub fn render_conversation(
         ));
     }
 
-    footer_actions = footer_actions.child(secondary_button(
-        "composer-send-disabled",
-        "Send (no agent)",
+    composer_actions = composer_actions.child(unavailable_send_button(
+        "composer-send-unavailable",
+        "Send unavailable — no agent connected",
         "Send unavailable while no agent is connected",
         theme,
         cx.listener(|this, _, _, cx| {
@@ -72,12 +79,15 @@ pub fn render_conversation(
 
     div()
         .size_full()
-        .max_w(px(CONTENT_MAX_WIDTH))
+        .max_w(px(COMPOSER_MAX_WIDTH))
+        .mx_auto()
         .flex()
         .flex_col()
         .gap(px(theme.space_4))
-        .child(page_heading(
+        .child(page_header(
+            None,
             Route::Conversation.label(),
+            FONT_PAGE_TITLE,
             Route::Conversation.description(),
             theme,
         ))
@@ -85,37 +95,38 @@ pub fn render_conversation(
             div()
                 .id("conversation-messages")
                 .flex_1()
-                .min_h(px(160.0))
+                .min_h(px(140.0))
                 .w_full()
-                .rounded(px(theme.radius_md))
-                .border_1()
-                .border_dashed()
-                .border_color(theme.border_strong)
-                .bg(theme.bg_canvas)
                 .role(Role::Region)
                 .aria_label("Conversation messages")
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(theme.space_2))
-                .p(px(theme.space_6))
+                .gap(px(theme.space_3))
+                .px(px(theme.space_6))
+                .child(pond_mark_badge(48.0, 24.0, theme.radius_lg, theme))
                 .child(
                     div()
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(FONT_SECTION))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child("No conversation yet"),
+                        .child("Start a conversation"),
                 )
                 .child(
                     div()
-                        .max_w(px(420.0))
+                        .max_w(px(400.0))
                         .text_center()
-                        .text_sm()
+                        .text_size(px(FONT_BODY))
+                        .line_height(px(FONT_BODY_LINE_HEIGHT))
                         .text_color(theme.text_secondary)
-                        .child(
-                            "Pond is running with no agent connected. Drafts entered below stay local to this window and persist while you navigate.",
-                        ),
+                        .child("Connect an agent to begin working in Pond."),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_CAPTION))
+                        .text_color(theme.text_muted)
+                        .child("Local drafts stay in this window while you navigate."),
                 ),
         )
         .child(
@@ -123,12 +134,12 @@ pub fn render_conversation(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(theme.space_2))
-                .p(px(theme.space_3))
-                .rounded(px(theme.radius_md))
-                .border_1()
+                .gap(px(theme.space_3))
+                .p(px(theme.space_4))
+                .rounded(px(theme.radius_xl))
+                .border_2()
                 .border_color(composer_border)
-                .bg(theme.bg_surface)
+                .bg(theme.input_bg)
                 .child(
                     div()
                         .id("conversation-composer")
@@ -137,16 +148,12 @@ pub fn render_conversation(
                         .role(Role::TextInput)
                         .aria_label("Local message draft")
                         .w_full()
-                        .min_h(px(48.0))
-                        .max_h(px(128.0))
+                        .min_h(px(44.0))
+                        .max_h(px(144.0))
                         .overflow_y_scroll()
-                        .p(px(theme.space_3))
-                        .rounded(px(theme.radius_sm))
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .bg(theme.bg_input)
                         .cursor_text()
-                        .text_sm()
+                        .text_size(px(FONT_BODY))
+                        .line_height(px(FONT_BODY_LINE_HEIGHT))
                         .text_color(if has_draft {
                             theme.text_primary
                         } else {
@@ -165,7 +172,7 @@ pub fn render_conversation(
                         .child(if has_draft {
                             draft
                         } else {
-                            "Type a local draft (click here to focus, Esc to exit)…".to_string()
+                            "Write a local draft…".to_string()
                         }),
                 )
                 .child(
@@ -176,15 +183,18 @@ pub fn render_conversation(
                         .items_center()
                         .justify_between()
                         .gap(px(theme.space_3))
+                        .pt(px(theme.space_2))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_xs()
+                                .text_size(px(FONT_CAPTION))
                                 .text_color(status_color)
                                 .child(status_text),
                         )
-                        .child(footer_actions),
+                        .child(composer_actions),
                 ),
         )
 }

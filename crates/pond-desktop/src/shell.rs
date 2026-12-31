@@ -4,8 +4,9 @@ use gpui::{
 };
 use pond_core::{AppState, Route};
 
-use crate::components::{pond_brand_mark, status_dot};
-use crate::theme::{SIDEBAR_WIDTH, Theme};
+use crate::components::pond_mark_badge;
+use crate::icons::{Icon, render_icon};
+use crate::theme::{FONT_BODY, FONT_CAPTION, FONT_CARD_TITLE, FONT_META, SIDEBAR_WIDTH, Theme};
 use crate::views::{conversation, overview, settings};
 
 actions!(
@@ -67,7 +68,11 @@ impl PondShell {
         }
 
         if key == "enter" {
-            self.state.attempt_send_draft();
+            if mods.shift {
+                self.state.append_newline();
+            } else {
+                self.state.attempt_send_draft();
+            }
             cx.notify();
             return;
         }
@@ -84,40 +89,50 @@ impl PondShell {
         }
     }
 
+    fn route_icon(route: Route) -> Icon {
+        match route {
+            Route::Overview => Icon::LayoutGrid,
+            Route::Conversation => Icon::MessagesSquare,
+            Route::Settings => Icon::Settings,
+        }
+    }
+
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = self.theme;
         let active_route = self.state.active_route();
+        let execution_label = self.state.execution_mode().label();
         let agent_label = self.state.agent_status().label();
 
         let mut nav_items = div().flex().flex_col().gap(px(theme.space_1));
         for route in Route::ALL {
             let is_active = active_route == route;
-            let rail_color = if is_active {
-                theme.accent_subtle
-            } else {
-                theme.transparent
-            };
             let bg = if is_active {
-                theme.bg_active_nav
-            } else {
-                theme.transparent
-            };
-            let border = if is_active {
-                theme.border_accent
+                theme.accent_selection
             } else {
                 theme.transparent
             };
             let text_color = if is_active {
-                theme.text_primary
+                theme.nav_active_text
+            } else {
+                theme.text_secondary
+            };
+            let icon_color = if is_active {
+                theme.text_accent
             } else {
                 theme.text_secondary
             };
             let hover_bg = if is_active {
-                theme.bg_active_nav
+                theme.accent_selection
             } else {
-                theme.bg_hover
+                theme.surface_hover
             };
-            let focus_border = theme.border_focus;
+            let pressed_bg = theme.surface_pressed;
+            let hover_fg = if is_active {
+                theme.nav_active_text
+            } else {
+                theme.text_primary
+            };
+            let focus_border = theme.focus_ring;
 
             nav_items = nav_items.child(
                 div()
@@ -127,55 +142,50 @@ impl PondShell {
                     .role(Role::Button)
                     .aria_label(route.label())
                     .w_full()
+                    .h(px(38.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .gap(px(theme.space_2))
-                    .pr(px(theme.space_3))
-                    .pl(px(theme.space_1))
-                    .py(px(theme.space_2))
-                    .rounded(px(theme.radius_sm))
-                    .border_1()
-                    .border_color(border)
+                    .px(px(theme.space_3))
+                    .rounded(px(theme.radius_md))
+                    .border_2()
+                    .border_color(theme.transparent)
                     .bg(bg)
-                    .hover(move |style| style.bg(hover_bg))
+                    .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+                    .active(move |style| style.bg(pressed_bg))
                     .focus_visible(move |style| style.border_color(focus_border))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.navigate_to(route, window, cx);
-                    }))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(px(theme.space_2))
+                            .child(render_icon(Self::route_icon(route), 18.0, icon_color))
                             .child(
                                 div()
-                                    .w(px(2.0))
-                                    .h(px(14.0))
-                                    .rounded(px(theme.radius_full))
-                                    .bg(rail_color),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(if is_active {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
+                                    .text_size(px(FONT_BODY))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(text_color)
                                     .child(route.label()),
                             ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
+                            .text_size(px(FONT_META))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if is_active {
+                                theme.text_accent
+                            } else {
+                                theme.text_muted
+                            })
                             .child(route.shortcut_hint()),
-                    ),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.navigate_to(route, window, cx);
+                    })),
             );
         }
 
@@ -186,31 +196,39 @@ impl PondShell {
             .flex()
             .flex_col()
             .justify_between()
-            .bg(theme.bg_sidebar)
+            .bg(theme.sidebar_bg)
             .border_r_1()
             .border_color(theme.border_subtle)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(theme.space_4))
+                    .gap(px(theme.space_5))
                     .p(px(theme.space_4))
                     .child(
                         div()
-                            .pb(px(theme.space_4))
-                            .border_b_1()
-                            .border_color(theme.border_subtle)
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(theme.space_2))
-                            .child(pond_brand_mark(&theme))
+                            .gap(px(theme.space_3))
+                            .child(pond_mark_badge(34.0, 20.0, theme.radius_md, &theme))
                             .child(
                                 div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child("Pond"),
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(FONT_CARD_TITLE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .child("Pond"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(FONT_CAPTION))
+                                            .text_color(theme.text_muted)
+                                            .child("Workspace"),
+                                    ),
                             ),
                     )
                     .child(
@@ -231,23 +249,23 @@ impl PondShell {
                     .gap(px(theme.space_1))
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(theme.space_2))
-                            .child(status_dot(theme.status_inactive, &theme))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .child(agent_label),
-                            ),
+                            .text_size(px(FONT_META))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
+                            .child("EXECUTION MODE"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(FONT_CAPTION))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_primary)
+                            .child(execution_label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_CAPTION))
                             .text_color(theme.text_muted)
-                            .child("Host env · No sandbox"),
+                            .child(format!("No sandbox · {agent_label}")),
                     ),
             )
     }
@@ -258,6 +276,9 @@ impl PondShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = self.theme;
+        let is_scrollable_page =
+            matches!(self.state.active_route(), Route::Overview | Route::Settings);
+
         let body = match self.state.active_route() {
             Route::Overview => {
                 overview::render_overview(&self.state, &theme, cx).into_any_element()
@@ -273,8 +294,6 @@ impl PondShell {
             Route::Settings => settings::render_settings(&self.state, &theme).into_any_element(),
         };
 
-        let is_scrollable_page =
-            matches!(self.state.active_route(), Route::Overview | Route::Settings);
         let mut container = div()
             .id("pond-main")
             .flex_1()
@@ -283,12 +302,14 @@ impl PondShell {
             .role(Role::Main)
             .aria_label("Pond workspace")
             .p(px(theme.space_6))
-            .bg(theme.bg_canvas);
+            .bg(theme.app_bg);
+
         if is_scrollable_page {
             container = container.overflow_y_scroll();
         } else {
             container = container.overflow_hidden();
         }
+
         container.child(body)
     }
 }
@@ -305,7 +326,7 @@ impl Render for PondShell {
             .size_full()
             .flex()
             .flex_row()
-            .bg(theme.bg_canvas)
+            .bg(theme.app_bg)
             .text_color(theme.text_primary)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| {
                 window.focus_next(cx);
