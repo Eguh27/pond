@@ -1,6 +1,6 @@
 # Pond — Phase 04 Implementation Plan (Boundaries Only)
 
-**Status:** Phase 04 — In Progress (Slice 1, Slice 1.2, and Slice 2 accepted on Linux; desktop config wiring deferred; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 3–7 not started)
+**Status:** Phase 04 — In Progress (Slice 1, Slice 1.2, and Slice 2 accepted on Linux; Slice 3 implemented on `phase-04/slice-03-session-transcript` pending human review; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 4–7 not started)
 
 Small, dependency-conscious implementation plan translating [architecture-decisions.md](architecture-decisions.md), [tool-integration.md](tool-integration.md), and [minimal-prototype-spec.md](minimal-prototype-spec.md) into a clean, TDD-backed vertical slice. **Do not copy spike code wholesale into production** without review, conformance to [engineering-rules.md](engineering-rules.md), and automated tests.
 
@@ -39,6 +39,7 @@ Execute incrementally with TDD for `pond-core` and bounded verification at each 
 - Bounded event reducer handling `TextChunk`, `ThoughtChunk`, `ToolActivity`, `PermissionRequested`, `Completed`, `Failed`.
 - Append/read local JSON/JSONL session records in user data directory.
 - **Done when:** Unit tests verify valid/invalid state transitions and restart transcript reload.
+- **Implementation note:** Implemented on `phase-04/slice-03-session-transcript` using existing locked `serde_json 1.0.158` (`0` new locked packages), validated engine-independent `SessionId`, sibling-owned `Session` with pure atomic `apply()`, persisted finalized user/assistant JSONL v1 messages only (reasoning, tool metadata/payloads, permission events, and cancelled partials stay runtime-only), explicit caller-supplied single-session transcript paths (platform data-dir discovery deferred), trailing-corruption warning without auto-rewrite, and separate persistence error reporting. See [session-transcript.md](session-transcript.md). `pond-desktop` remains unchanged; Windows/macOS persistence and live accessibility remain open.
 
 ### Slice 4 — Agent Adapter Interface & `MockEngineAdapter` (`pond-core`)
 - Define Pond-owned `AgentEngine` trait, normalized commands/events, and typed errors (`NotFound`, `NotConfigured`, `PermissionDenied`, `Timeout`, `ProcessExited`, `ProtocolError`). Zero ACP or Goose imports in public signatures.
