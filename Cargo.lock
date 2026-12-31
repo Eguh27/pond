@@ -3754,6 +3754,11 @@ dependencies = [
 [[package]]
 name = "pond-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+]
 
 [[package]]
 name = "pond-desktop"

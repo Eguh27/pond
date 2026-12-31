@@ -1,5 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::config::{ConfigError, ConfigSource, EngineMode, PondConfig, validate_workspace_dir};
+use crate::config_store::ConfigLoadOutcome;
 use crate::route::Route;
 
 const MAX_DRAFT_CHARS: usize = 4_000;
@@ -47,9 +49,32 @@ impl ExecutionMode {
     }
 }
 
+/// Point-in-time snapshot of non-secret runtime execution context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionContext {
+    pub selected_engine: EngineMode,
+    pub agent_status: AgentStatus,
+    pub execution_mode: ExecutionMode,
+    pub workspace_dir: Option<PathBuf>,
+    pub config_source: ConfigSource,
+}
+
+impl ExecutionContext {
+    pub fn is_sandboxed(&self) -> bool {
+        false
+    }
+
+    pub fn isolation_note(&self) -> &'static str {
+        self.execution_mode.isolation_note()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
+    config: PondConfig,
+    config_source: ConfigSource,
     active_route: Route,
+    runtime_workspace_dir: Option<PathBuf>,
     workspace_label: String,
     agent_status: AgentStatus,
     execution_mode: ExecutionMode,
@@ -65,19 +90,74 @@ impl Default for AppState {
 
 impl AppState {
     pub fn new(workspace_dir: Option<PathBuf>) -> Self {
-        let workspace_label = workspace_dir
-            .map(|path| path.to_string_lossy().into_owned())
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| FALLBACK_WORKSPACE_LABEL.to_string());
+        let normalized_dir = normalize_runtime_workspace(workspace_dir);
+        let workspace_label = format_workspace_label(normalized_dir.as_deref());
 
         Self {
+            config: PondConfig::default(),
+            config_source: ConfigSource::InMemoryDefault,
             active_route: Route::Overview,
+            runtime_workspace_dir: normalized_dir,
             workspace_label,
             agent_status: AgentStatus::Disconnected,
             execution_mode: ExecutionMode::HostEnvironment,
             conversation_draft: String::new(),
             send_notice_visible: false,
         }
+    }
+
+    pub fn from_config(
+        config: PondConfig,
+        config_source: ConfigSource,
+        fallback_workspace_dir: Option<PathBuf>,
+    ) -> Result<Self, ConfigError> {
+        config.validate()?;
+        let effective_dir = config
+            .workspace_dir
+            .clone()
+            .or_else(|| normalize_runtime_workspace(fallback_workspace_dir));
+        let workspace_label = format_workspace_label(effective_dir.as_deref());
+
+        Ok(Self {
+            config,
+            config_source,
+            active_route: Route::Overview,
+            runtime_workspace_dir: effective_dir,
+            workspace_label,
+            agent_status: AgentStatus::Disconnected,
+            execution_mode: ExecutionMode::HostEnvironment,
+            conversation_draft: String::new(),
+            send_notice_visible: false,
+        })
+    }
+
+    pub fn from_load_outcome(
+        outcome: ConfigLoadOutcome,
+        fallback_workspace_dir: Option<PathBuf>,
+    ) -> Result<Self, ConfigError> {
+        let source = outcome.source();
+        Self::from_config(outcome.into_config(), source, fallback_workspace_dir)
+    }
+
+    pub fn config(&self) -> &PondConfig {
+        &self.config
+    }
+
+    pub fn config_source(&self) -> &ConfigSource {
+        &self.config_source
+    }
+
+    pub fn config_path(&self) -> Option<&Path> {
+        self.config_source.path()
+    }
+
+    pub fn selected_engine(&self) -> EngineMode {
+        self.config.engine
+    }
+
+    /// Explicitly updates the selected engine without starting an adapter or falling back.
+    pub fn select_engine(&mut self, engine: EngineMode) {
+        self.config.engine = engine;
     }
 
     pub fn active_route(&self) -> Route {
@@ -88,8 +168,32 @@ impl AppState {
         self.active_route = route;
     }
 
+    pub fn workspace_dir(&self) -> Option<&Path> {
+        self.runtime_workspace_dir.as_deref()
+    }
+
     pub fn workspace_label(&self) -> &str {
         &self.workspace_label
+    }
+
+    /// Validates and updates the configured workspace path in memory without writing disk.
+    pub fn set_configured_workspace_dir(
+        &mut self,
+        workspace_dir: Option<PathBuf>,
+        fallback_workspace_dir: Option<PathBuf>,
+    ) -> Result<(), ConfigError> {
+        if let Some(dir) = &workspace_dir {
+            validate_workspace_dir(dir)?;
+        }
+        self.config.workspace_dir = workspace_dir;
+        let effective_dir = self
+            .config
+            .workspace_dir
+            .clone()
+            .or_else(|| normalize_runtime_workspace(fallback_workspace_dir));
+        self.workspace_label = format_workspace_label(effective_dir.as_deref());
+        self.runtime_workspace_dir = effective_dir;
+        Ok(())
     }
 
     pub fn agent_status(&self) -> AgentStatus {
@@ -98,6 +202,16 @@ impl AppState {
 
     pub fn execution_mode(&self) -> ExecutionMode {
         self.execution_mode
+    }
+
+    pub fn execution_context(&self) -> ExecutionContext {
+        ExecutionContext {
+            selected_engine: self.config.engine,
+            agent_status: self.agent_status,
+            execution_mode: self.execution_mode,
+            workspace_dir: self.runtime_workspace_dir.clone(),
+            config_source: self.config_source.clone(),
+        }
     }
 
     pub fn conversation_draft(&self) -> &str {
@@ -158,9 +272,20 @@ impl AppState {
     }
 }
 
+fn normalize_runtime_workspace(dir: Option<PathBuf>) -> Option<PathBuf> {
+    dir.filter(|path| !path.as_os_str().is_empty())
+}
+
+fn format_workspace_label(dir: Option<&Path>) -> String {
+    dir.map(|path| path.to_string_lossy().into_owned())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| FALLBACK_WORKSPACE_LABEL.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::CURRENT_SCHEMA_VERSION;
 
     #[test]
     fn defaults_reflect_disconnected_host_foundation() {
@@ -168,9 +293,104 @@ mod tests {
         assert_eq!(state.active_route(), Route::Overview);
         assert_eq!(state.agent_status(), AgentStatus::Disconnected);
         assert_eq!(state.execution_mode(), ExecutionMode::HostEnvironment);
+        assert_eq!(state.selected_engine(), EngineMode::Goose);
+        assert_eq!(state.config_source(), &ConfigSource::InMemoryDefault);
+        assert_eq!(state.config_path(), None);
+        assert_eq!(
+            state.workspace_dir(),
+            Some(Path::new("/tmp/example-workspace"))
+        );
         assert_eq!(state.workspace_label(), "/tmp/example-workspace");
         assert!(!state.has_draft());
         assert!(!state.send_notice_visible());
+    }
+
+    #[test]
+    fn from_config_separates_persistent_config_and_runtime_state() {
+        let cfg = PondConfig {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            engine: EngineMode::Mock,
+            workspace_dir: None,
+        };
+        let path = PathBuf::from("/tmp/pond-cfg/pond.toml");
+        let mut state = AppState::from_config(
+            cfg.clone(),
+            ConfigSource::File(path.clone()),
+            Some(PathBuf::from("/tmp/fallback-cwd")),
+        )
+        .unwrap();
+
+        assert_eq!(state.config(), &cfg);
+        assert_eq!(state.config_path(), Some(path.as_path()));
+        assert_eq!(state.workspace_dir(), Some(Path::new("/tmp/fallback-cwd")));
+        assert_eq!(state.workspace_label(), "/tmp/fallback-cwd");
+
+        // Runtime mutations must not leak into persistent config.
+        state.navigate(Route::Conversation);
+        state.append_draft("transient draft");
+        state.attempt_send_draft();
+        assert_eq!(state.config(), &cfg);
+        assert_eq!(state.config().workspace_dir, None);
+
+        let ctx = state.execution_context();
+        assert_eq!(ctx.selected_engine, EngineMode::Mock);
+        assert_eq!(ctx.agent_status, AgentStatus::Disconnected);
+        assert_eq!(ctx.execution_mode, ExecutionMode::HostEnvironment);
+        assert_eq!(ctx.workspace_dir, Some(PathBuf::from("/tmp/fallback-cwd")));
+        assert_eq!(ctx.config_source, ConfigSource::File(path));
+        assert!(!ctx.is_sandboxed());
+        assert_eq!(
+            ctx.isolation_note(),
+            ExecutionMode::HostEnvironment.isolation_note()
+        );
+    }
+
+    #[test]
+    fn from_config_rejects_invalid_config_and_preserves_explicit_engine_selection() {
+        let invalid = PondConfig {
+            schema_version: 99,
+            engine: EngineMode::Goose,
+            workspace_dir: None,
+        };
+        assert!(matches!(
+            AppState::from_config(invalid, ConfigSource::InMemoryDefault, None),
+            Err(ConfigError::UnsupportedSchemaVersion { found: 99, .. })
+        ));
+
+        let mut state = AppState::new(Some(PathBuf::from("/tmp/init")));
+        assert_eq!(state.selected_engine(), EngineMode::Goose);
+        state.select_engine(EngineMode::Mock);
+        assert_eq!(state.selected_engine(), EngineMode::Mock);
+        assert_eq!(state.agent_status(), AgentStatus::Disconnected);
+
+        assert!(matches!(
+            state.set_configured_workspace_dir(Some(PathBuf::from("relative/path")), None),
+            Err(ConfigError::InvalidWorkspaceDir { .. })
+        ));
+        assert_eq!(state.config().workspace_dir, None);
+        assert_eq!(state.workspace_dir(), Some(Path::new("/tmp/init")));
+
+        state
+            .set_configured_workspace_dir(Some(PathBuf::from("/tmp/configured")), None)
+            .unwrap();
+        assert_eq!(
+            state.config().workspace_dir,
+            Some(PathBuf::from("/tmp/configured"))
+        );
+        assert_eq!(state.workspace_dir(), Some(Path::new("/tmp/configured")));
+    }
+
+    #[test]
+    fn from_load_outcome_uses_configured_workspace_or_fallback() {
+        let path = PathBuf::from("/tmp/missing/pond.toml");
+        let missing = ConfigLoadOutcome::DefaultMissing {
+            config: PondConfig::default(),
+            path: path.clone(),
+        };
+        let state = AppState::from_load_outcome(missing, Some(PathBuf::from("/tmp/cwd"))).unwrap();
+        assert_eq!(state.config_source(), &ConfigSource::DefaultMissing(path));
+        assert_eq!(state.selected_engine(), EngineMode::Goose);
+        assert_eq!(state.workspace_dir(), Some(Path::new("/tmp/cwd")));
     }
 
     #[test]
