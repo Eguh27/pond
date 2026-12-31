@@ -1,0 +1,7 @@
+[package]
+name = "pond-sandbox-lifecycle-spike"
+version = "0.1.0"
+edition = "2024"
+
+# Zero third-party dependencies: Docker CLI subprocess uses pure Rust `std`.
+[dependencies]
