@@ -17,7 +17,7 @@ pub use adapter::{
 pub use config::{CURRENT_SCHEMA_VERSION, ConfigError, ConfigSource, EngineMode, PondConfig};
 pub use config_store::{ConfigLoadOutcome, ConfigSaveOutcome, load_config, save_config};
 pub use coordinator::{CoordinatorError, MAX_DRAIN_STEPS, SessionCoordinator, StepReport};
-pub use mock_adapter::{MockAdapter, MockScenario, MockTurnScript};
+pub use mock_adapter::{MAX_MOCK_QUEUE_EVENTS, MockAdapter, MockScenario, MockTurnScript};
 pub use route::Route;
 pub use session::{ReduceOutcome, Session};
 pub use session_event::{

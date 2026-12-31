@@ -42,10 +42,12 @@ impl AdapterHandle {
     }
 }
 
-/// Engine-independent event emitted by an `AgentAdapter` for a specific `SessionId`.
+/// Engine-independent event emitted by an `AgentAdapter` for a specific `SessionId`
+/// and handle generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterEvent {
     pub session_id: SessionId,
+    pub generation: u64,
     pub kind: AdapterEventKind,
 }
 
@@ -106,6 +108,9 @@ pub enum AdapterError {
     EventBatchLimitExceeded {
         limit: usize,
     },
+    QueueLimitExceeded {
+        limit: usize,
+    },
 }
 
 impl fmt::Display for AdapterError {
@@ -146,6 +151,9 @@ impl fmt::Display for AdapterError {
             }
             AdapterError::EventBatchLimitExceeded { limit } => {
                 write!(f, "adapter event batch exceeded limit of {limit} events")
+            }
+            AdapterError::QueueLimitExceeded { limit } => {
+                write!(f, "adapter event queue exceeded limit of {limit} events")
             }
         }
     }

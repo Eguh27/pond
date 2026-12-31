@@ -249,6 +249,9 @@ impl<A: AgentAdapter> SessionCoordinator<A> {
             if event.session_id != *self.session.id() {
                 return Err(CoordinatorError::Session(SessionError::SessionMismatch));
             }
+            if event.generation != handle.generation() {
+                return Err(CoordinatorError::Adapter(AdapterError::InvalidHandle));
+            }
             match event.kind {
                 AdapterEventKind::RecoverableError { message } => {
                     if message.trim().is_empty() {
@@ -588,6 +591,7 @@ mod tests {
                 vec![AdapterEventKind::Initialized],
                 vec![AdapterEvent {
                     session_id: other,
+                    generation: 1,
                     kind: AdapterEventKind::TextChunk {
                         delta: SECRET_SENTINEL.to_string(),
                     },
@@ -615,10 +619,12 @@ mod tests {
                 vec![
                     AdapterEvent {
                         session_id: id.clone(),
+                        generation: 1,
                         kind: AdapterEventKind::Completed,
                     },
                     AdapterEvent {
                         session_id: id.clone(),
+                        generation: 1,
                         kind: AdapterEventKind::Completed,
                     },
                 ],
@@ -642,6 +648,7 @@ mod tests {
                 vec![AdapterEventKind::Initialized],
                 vec![AdapterEvent {
                     session_id: id,
+                    generation: 1,
                     kind: AdapterEventKind::TextChunk {
                         delta: "x".repeat(MAX_CHUNK_BYTES + 1),
                     },
@@ -727,7 +734,7 @@ mod tests {
         }
         fn poll_events(
             &mut self,
-            _handle: &AdapterHandle,
+            handle: &AdapterHandle,
             max_events: usize,
         ) -> Result<Vec<AdapterEvent>, AdapterError> {
             let sid = self.sid.clone().unwrap();
@@ -735,6 +742,7 @@ mod tests {
                 return Ok((0..=max_events)
                     .map(|_| AdapterEvent {
                         session_id: sid.clone(),
+                        generation: handle.generation(),
                         kind: AdapterEventKind::TextChunk {
                             delta: "a".to_string(),
                         },
@@ -744,6 +752,7 @@ mod tests {
             // Infinite non-empty stream of valid recoverable warnings.
             Ok(vec![AdapterEvent {
                 session_id: sid,
+                generation: handle.generation(),
                 kind: AdapterEventKind::RecoverableError {
                     message: "looping".to_string(),
                 },

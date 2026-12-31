@@ -11,6 +11,12 @@ use crate::session_event::{
     ToolActivityStatus,
 };
 
+/// Upper bound on total queued events retained by `MockAdapter`.
+///
+/// Distinct from `MAX_EVENT_BATCH` (which bounds a single `poll_events` call,
+/// not total adapter queue memory).
+pub const MAX_MOCK_QUEUE_EVENTS: usize = 512;
+
 /// Declarative, deterministic turn script consumed by `MockAdapter`.
 ///
 /// Zero randomness, clocks, filesystem, network, or subprocess I/O.
@@ -189,6 +195,24 @@ impl MockScenario {
     }
 }
 
+impl MockTurnScript {
+    fn event_count(&self) -> usize {
+        match self {
+            MockTurnScript::TextChunks(chunks) => chunks.len().saturating_add(1),
+            MockTurnScript::WithThoughtAndTool { chunks, .. } => chunks.len().saturating_add(3),
+            MockTurnScript::WithPermission { .. } | MockTurnScript::EmptyResponse => 1,
+            MockTurnScript::Cancellable { partial_chunks } => partial_chunks.len(),
+            MockTurnScript::RecoverableErrorThenComplete { chunks, .. } => {
+                chunks.len().saturating_add(2)
+            }
+            MockTurnScript::TerminalFailure { partial_chunks, .. } => {
+                partial_chunks.len().saturating_add(1)
+            }
+            MockTurnScript::RawInjection(events) => events.len(),
+        }
+    }
+}
+
 struct PendingPermissionScript {
     request_id: String,
     on_approve: Vec<AdapterEventKind>,
@@ -235,9 +259,19 @@ impl MockAdapter {
         }
     }
 
-    fn push_event(&mut self, session_id: &SessionId, kind: AdapterEventKind) {
+    fn ensure_queue_capacity(&self, additional: usize) -> Result<(), AdapterError> {
+        if self.queue.len().saturating_add(additional) > MAX_MOCK_QUEUE_EVENTS {
+            return Err(AdapterError::QueueLimitExceeded {
+                limit: MAX_MOCK_QUEUE_EVENTS,
+            });
+        }
+        Ok(())
+    }
+
+    fn push_event(&mut self, handle: &AdapterHandle, kind: AdapterEventKind) {
         self.queue.push_back(AdapterEvent {
-            session_id: session_id.clone(),
+            session_id: handle.session_id().clone(),
+            generation: handle.generation(),
             kind,
         });
     }
@@ -268,6 +302,11 @@ impl AgentAdapter for MockAdapter {
         if let Some(err) = &self.scenario.startup_error {
             return Err(err.clone());
         }
+        if self.scenario.init_events.len() > MAX_MOCK_QUEUE_EVENTS {
+            return Err(AdapterError::QueueLimitExceeded {
+                limit: MAX_MOCK_QUEUE_EVENTS,
+            });
+        }
 
         let generation = self.next_generation;
         self.next_generation = generation
@@ -275,7 +314,7 @@ impl AgentAdapter for MockAdapter {
             .ok_or(AdapterError::InvalidState {
                 detail: "mock handle generation overflowed",
             })?;
-        let handle = AdapterHandle::new(session_id.clone(), generation);
+        let handle = AdapterHandle::new(session_id, generation);
         self.active_handle = Some(handle.clone());
         self.turn_index = 0;
         self.queue.clear();
@@ -284,7 +323,7 @@ impl AgentAdapter for MockAdapter {
 
         let init_events = self.scenario.init_events.clone();
         for kind in init_events {
-            self.push_event(&session_id, kind);
+            self.push_event(&handle, kind);
         }
 
         Ok(handle)
@@ -296,7 +335,11 @@ impl AgentAdapter for MockAdapter {
         _prompt: String,
     ) -> Result<(), AdapterError> {
         self.verify_handle(handle)?;
-        let session_id = handle.session_id().clone();
+        if self.pending_permission.is_some() {
+            return Err(AdapterError::InvalidState {
+                detail: "cannot submit prompt while permission prompt is pending",
+            });
+        }
         let script =
             self.scenario
                 .turn_at(self.turn_index)
@@ -304,30 +347,28 @@ impl AgentAdapter for MockAdapter {
                 .ok_or(AdapterError::InvalidState {
                     detail: "no mock turn script configured for this turn",
                 })?;
+        self.ensure_queue_capacity(script.event_count())?;
         self.turn_index += 1;
         self.cancel_requested = false;
 
         match script {
             MockTurnScript::TextChunks(chunks) => {
                 for delta in chunks {
-                    self.push_event(&session_id, AdapterEventKind::TextChunk { delta });
+                    self.push_event(handle, AdapterEventKind::TextChunk { delta });
                 }
-                self.push_event(&session_id, AdapterEventKind::Completed);
+                self.push_event(handle, AdapterEventKind::Completed);
             }
             MockTurnScript::WithThoughtAndTool {
                 thought,
                 tool,
                 chunks,
             } => {
-                self.push_event(
-                    &session_id,
-                    AdapterEventKind::ThoughtChunk { delta: thought },
-                );
-                self.push_event(&session_id, AdapterEventKind::ToolActivity(tool));
+                self.push_event(handle, AdapterEventKind::ThoughtChunk { delta: thought });
+                self.push_event(handle, AdapterEventKind::ToolActivity(tool));
                 for delta in chunks {
-                    self.push_event(&session_id, AdapterEventKind::TextChunk { delta });
+                    self.push_event(handle, AdapterEventKind::TextChunk { delta });
                 }
-                self.push_event(&session_id, AdapterEventKind::Completed);
+                self.push_event(handle, AdapterEventKind::Completed);
             }
             MockTurnScript::WithPermission {
                 prompt,
@@ -340,32 +381,32 @@ impl AgentAdapter for MockAdapter {
                     on_approve,
                     on_deny,
                 });
-                self.push_event(&session_id, AdapterEventKind::PermissionRequested(prompt));
+                self.push_event(handle, AdapterEventKind::PermissionRequested(prompt));
             }
             MockTurnScript::EmptyResponse => {
-                self.push_event(&session_id, AdapterEventKind::Completed);
+                self.push_event(handle, AdapterEventKind::Completed);
             }
             MockTurnScript::Cancellable { partial_chunks } => {
                 for delta in partial_chunks {
-                    self.push_event(&session_id, AdapterEventKind::TextChunk { delta });
+                    self.push_event(handle, AdapterEventKind::TextChunk { delta });
                 }
             }
             MockTurnScript::RecoverableErrorThenComplete { message, chunks } => {
-                self.push_event(&session_id, AdapterEventKind::RecoverableError { message });
+                self.push_event(handle, AdapterEventKind::RecoverableError { message });
                 for delta in chunks {
-                    self.push_event(&session_id, AdapterEventKind::TextChunk { delta });
+                    self.push_event(handle, AdapterEventKind::TextChunk { delta });
                 }
-                self.push_event(&session_id, AdapterEventKind::Completed);
+                self.push_event(handle, AdapterEventKind::Completed);
             }
             MockTurnScript::TerminalFailure {
                 partial_chunks,
                 message,
             } => {
                 for delta in partial_chunks {
-                    self.push_event(&session_id, AdapterEventKind::TextChunk { delta });
+                    self.push_event(handle, AdapterEventKind::TextChunk { delta });
                 }
                 self.push_event(
-                    &session_id,
+                    handle,
                     AdapterEventKind::TerminalFailure(SessionFailure { message }),
                 );
             }
@@ -386,26 +427,33 @@ impl AgentAdapter for MockAdapter {
         decision: PermissionDecision,
     ) -> Result<(), AdapterError> {
         self.verify_handle(handle)?;
-        let Some(pending) = self.pending_permission.take() else {
+        let Some(pending) = self.pending_permission.as_ref() else {
             return Err(AdapterError::InvalidState {
                 detail: "no pending mock permission prompt",
             });
         };
         if pending.request_id != request_id {
-            self.pending_permission = Some(pending);
             return Err(AdapterError::InvalidInput {
                 field: "request_id",
                 reason: "does not match pending mock permission prompt",
             });
         }
+        let follow_up_len = match decision {
+            PermissionDecision::Approve => pending.on_approve.len(),
+            PermissionDecision::Deny => pending.on_deny.len(),
+        };
+        self.ensure_queue_capacity(follow_up_len)?;
 
+        let pending = self
+            .pending_permission
+            .take()
+            .expect("pending permission verified above");
         let follow_up = match decision {
             PermissionDecision::Approve => pending.on_approve,
             PermissionDecision::Deny => pending.on_deny,
         };
-        let session_id = handle.session_id().clone();
         for kind in follow_up {
-            self.push_event(&session_id, kind);
+            self.push_event(handle, kind);
         }
         Ok(())
     }
@@ -420,8 +468,7 @@ impl AgentAdapter for MockAdapter {
         self.cancel_requested = true;
         self.pending_permission = None;
         self.queue.clear();
-        let session_id = handle.session_id().clone();
-        self.push_event(&session_id, AdapterEventKind::Cancelled);
+        self.push_event(handle, AdapterEventKind::Cancelled);
         Ok(())
     }
 
@@ -577,5 +624,111 @@ mod tests {
         let cancelled = cancellable.poll_events(&hc, 4).unwrap();
         assert_eq!(cancelled.len(), 1);
         assert!(matches!(cancelled[0].kind, AdapterEventKind::Cancelled));
+    }
+
+    #[test]
+    fn queue_bounds_enforced_atomically_across_operations() {
+        // 1. start_session rejects oversized init_events without activating handle.
+        let mut init_overflow = MockAdapter::new(MockScenario {
+            startup_error: None,
+            init_events: (0..=MAX_MOCK_QUEUE_EVENTS)
+                .map(|_| AdapterEventKind::Initialized)
+                .collect(),
+            turns: Vec::new(),
+            repeat_last_turn: false,
+        });
+        assert_eq!(
+            init_overflow.start_session(sid("sess-init-overflow"), None),
+            Err(AdapterError::QueueLimitExceeded {
+                limit: MAX_MOCK_QUEUE_EVENTS
+            })
+        );
+        // Generation counter was not consumed; a subsequent valid call stays inactive check.
+        assert!(init_overflow.active_handle.is_none());
+        assert_eq!(init_overflow.next_generation, 1);
+
+        // 2. submit_prompt allows exact MAX_MOCK_QUEUE_EVENTS and rejects +1 atomically.
+        let mut exact = MockAdapter::new(MockScenario::happy_path(
+            (0..(MAX_MOCK_QUEUE_EVENTS - 1))
+                .map(|_| "x".to_string())
+                .collect(),
+        ));
+        let h_exact = exact.start_session(sid("sess-exact"), None).unwrap();
+        let _ = exact.poll_events(&h_exact, 4).unwrap();
+        assert_eq!(exact.submit_prompt(&h_exact, "fits".to_string()), Ok(()));
+        assert_eq!(exact.queue.len(), MAX_MOCK_QUEUE_EVENTS);
+
+        let mut overflow = MockAdapter::new(MockScenario::happy_path(
+            (0..MAX_MOCK_QUEUE_EVENTS)
+                .map(|_| "x".to_string())
+                .collect(),
+        ));
+        let h_over = overflow.start_session(sid("sess-overflow"), None).unwrap();
+        let _ = overflow.poll_events(&h_over, 4).unwrap();
+        assert_eq!(
+            overflow.submit_prompt(&h_over, "too big".to_string()),
+            Err(AdapterError::QueueLimitExceeded {
+                limit: MAX_MOCK_QUEUE_EVENTS
+            })
+        );
+        assert!(overflow.queue.is_empty());
+        assert_eq!(overflow.turn_index, 0);
+
+        // 3. resolve_permission rejects overflow without consuming pending permission.
+        let mut perm = MockAdapter::new(MockScenario::with_permission(
+            PermissionPrompt {
+                request_id: "req-big".to_string(),
+                tool_name: "tool".to_string(),
+                summary: "[Mock] big follow-up".to_string(),
+            },
+            (0..=MAX_MOCK_QUEUE_EVENTS)
+                .map(|_| AdapterEventKind::TextChunk {
+                    delta: "a".to_string(),
+                })
+                .collect(),
+            vec![AdapterEventKind::Completed],
+        ));
+        let hp = perm.start_session(sid("sess-perm-bound"), None).unwrap();
+        let _ = perm.poll_events(&hp, 4).unwrap();
+        perm.submit_prompt(&hp, "go".to_string()).unwrap();
+        // Overlapping submit_prompt while permission is pending is rejected.
+        assert!(matches!(
+            perm.submit_prompt(&hp, "overlap".to_string()),
+            Err(AdapterError::InvalidState { .. })
+        ));
+        assert_eq!(
+            perm.resolve_permission(&hp, "req-big".to_string(), PermissionDecision::Approve),
+            Err(AdapterError::QueueLimitExceeded {
+                limit: MAX_MOCK_QUEUE_EVENTS
+            })
+        );
+        assert!(perm.pending_permission.is_some());
+        // Denying still works because pending permission was preserved.
+        let _ = perm.poll_events(&hp, 4).unwrap();
+        assert_eq!(
+            perm.resolve_permission(&hp, "req-big".to_string(), PermissionDecision::Deny),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn emitted_events_track_active_handle_generation_across_restarts() {
+        let mut adapter = MockAdapter::new(MockScenario::default_offline());
+        let id = sid("sess-gen");
+
+        let h1 = adapter.start_session(id.clone(), None).unwrap();
+        assert_eq!(h1.generation(), 1);
+        let init1 = adapter.poll_events(&h1, 4).unwrap();
+        assert_eq!(init1[0].generation, 1);
+        adapter.submit_prompt(&h1, "hi".to_string()).unwrap();
+        let turn1 = adapter.poll_events(&h1, 8).unwrap();
+        assert!(turn1.iter().all(|e| e.generation == 1));
+        adapter.shutdown_session(&h1).unwrap();
+
+        let h2 = adapter.start_session(id, None).unwrap();
+        assert_eq!(h2.generation(), 2);
+        let init2 = adapter.poll_events(&h2, 4).unwrap();
+        assert_eq!(init2[0].generation, 2);
+        adapter.shutdown_session(&h2).unwrap();
     }
 }
