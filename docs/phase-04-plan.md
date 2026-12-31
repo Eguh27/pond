@@ -1,6 +1,6 @@
 # Pond — Phase 04 Implementation Plan (Boundaries Only)
 
-**Status:** Phase 04 — In Progress (Slice 1 and Slice 1.2 accepted on Linux; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 2–7 not started)
+**Status:** Phase 04 — In Progress (Slice 1 and Slice 1.2 accepted on Linux; Slice 2 implemented on `phase-04/slice-02-state-config` pending human review; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 3–7 not started)
 
 Small, dependency-conscious implementation plan translating [architecture-decisions.md](architecture-decisions.md), [tool-integration.md](tool-integration.md), and [minimal-prototype-spec.md](minimal-prototype-spec.md) into a clean, TDD-backed vertical slice. **Do not copy spike code wholesale into production** without review, conformance to [engineering-rules.md](engineering-rules.md), and automated tests.
 
@@ -32,6 +32,7 @@ Execute incrementally with TDD for `pond-core` and bounded verification at each 
 - Pure-Rust state struct holding active route, workspace `cwd`, selected engine mode (`Mock` vs. `Goose` — explicit, never silent fallback), config path, and execution-context snapshot.
 - Load/save non-secret local config (TOML/JSON) with explicit validation and safe defaults; reject or strip unknown secret fields rather than persisting API keys.
 - **Done when:** Pure-Rust unit tests cover defaults, valid/invalid config parsing, and persistence without GPUI.
+- **Implementation note:** Implemented on `phase-04/slice-02-state-config` using TOML (`serde` + `toml`), explicit schema version `1`, `EngineMode::Goose` default (`Mock` opt-in, no silent fallback), optional pure-validated `workspace_dir`, strict rejection of unknown/nested fields without echoing secret values, explicit caller-supplied config paths (platform path discovery deferred), and separated `PondConfig` / `AppState` / `ExecutionContext`. See [configuration.md](configuration.md). `pond-desktop` remains unchanged pending later UI wiring; Windows save-replacement behavior, macOS, and live accessibility remain open.
 
 ### Slice 3 — Session Lifecycle & Local Transcript Persistence (`pond-core`)
 - Single active session state machine: `Idle`, `Starting`, `Ready`, `Streaming`, `AwaitingPermission`, `Cancelling`, `Error`.

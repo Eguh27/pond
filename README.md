@@ -2,7 +2,7 @@
 
 Pond is a lightweight, native AI agent workspace built around your existing tools.
 
-**Status:** Phase 04 Slice 1.2 — Native application foundation and visual design system (`pond-core` + `pond-desktop`). No agent engine is connected yet.
+**Status:** Phase 04 Slice 2 — Native application foundation, visual design system, and validated non-secret TOML config/state in `pond-core`. No agent engine is connected yet.
 
 ## Development Setup (Linux)
 
@@ -27,4 +27,5 @@ cargo run -p pond-desktop
 - [External Tool Integration Boundaries](docs/tool-integration.md)
 - [Engineering Rules](docs/engineering-rules.md)
 - [Visual Design System](docs/design-system.md)
+- [Configuration & State Boundaries](docs/configuration.md)
 - [Phase 04 Plan](docs/phase-04-plan.md)
