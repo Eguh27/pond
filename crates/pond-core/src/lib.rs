@@ -1,6 +1,7 @@
 mod adapter;
 mod config;
 mod config_store;
+mod mock_adapter;
 mod route;
 mod session;
 mod session_event;
@@ -14,6 +15,7 @@ pub use adapter::{
 };
 pub use config::{CURRENT_SCHEMA_VERSION, ConfigError, ConfigSource, EngineMode, PondConfig};
 pub use config_store::{ConfigLoadOutcome, ConfigSaveOutcome, load_config, save_config};
+pub use mock_adapter::{MockAdapter, MockScenario, MockTurnScript};
 pub use route::Route;
 pub use session::{ReduceOutcome, Session};
 pub use session_event::{
