@@ -1,6 +1,6 @@
 # Pond — Configuration and State Boundaries
 
-**Status:** Phase 04 Slice 2 — Implemented in `pond-core` (not yet wired into `pond-desktop` UI)
+**Status:** Phase 04 Slice 2 — Accepted in `pond-core` on Linux (desktop configuration wiring deferred)
 
 Defines Pond's minimal, versioned, non-secret TOML configuration schema and its boundary against runtime application state (`ADR-002`, `ADR-003`, `ADR-004`, `ADR-007`).
 
@@ -19,7 +19,7 @@ workspace_dir = "/path/to/workspace" # optional; omitted when unset
 | `workspace_dir` | No | Absolute UTF-8 path without control characters or whitespace-only text | `None` (omitted) |
 
 - **Schema versioning:** Missing, non-integer, negative, or unsupported versions (including future versions) fail explicitly rather than falling back or rewriting the file. No migration framework exists in Slice 2.
-- **Workspace validation:** Pure model validation only — `pond-core` never probes or creates `workspace_dir` during config validation.
+- **Local-machine workspace paths:** `workspace_dir` is a local-machine path interpreted according to the current target platform. POSIX absolute paths are not portable to Windows, and Windows absolute paths are not accepted as Linux-local paths. Pond does not normalize or rewrite paths across platforms, and never probes or creates `workspace_dir` during validation. When `None`, callers may fall back to runtime `cwd` without mutating `PondConfig`.
 
 ## 2. Explicit Engine Selection
 
@@ -36,6 +36,7 @@ Pond configuration is **non-secret by construction**:
 - Strict parsing rejects any unknown top-level or nested field with `ConfigError::UnknownField { field }` (reporting only the key path, never the value).
 - Parse syntax errors report line/column and parser message only — raw TOML source lines are never echoed in `Display` or `Debug`.
 - Pond delegates credential management to external engines and tools (e.g., environment variables or the engine's own keyring). Pond does not implement a keyring or secret store in Slice 2.
+- **Non-secret schema vs. secret scanner:** Pond enforces a non-secret schema and rejects unsupported fields, but is **not** a general-purpose secret scanner. Arbitrary values entered into otherwise valid fields (such as `workspace_dir`) are not guaranteed to be free of sensitive information.
 
 ## 4. Ownership & Persistence Boundary
 
@@ -58,8 +59,11 @@ Runtime execution always remains **Host Environment — No Sandbox** (`ADR-004`)
   - Validates and serializes before touching the filesystem; invalid configs fail without modifying any existing file.
   - Returns `ConfigSaveOutcome::Unchanged` when the existing regular file bytes already match the rendered output.
   - Creates parent directories only during an explicit save.
-  - Writes to a unique sibling temp file (`create_new`), calls `sync_all`, removes the temp file on failure, and calls `fs::rename`.
-  - **Platform caveat:** On POSIX filesystems, `rename(2)` over an existing file in the same directory is atomic. On Windows, replacement atomicity and overwrite behavior of `std::fs::rename` are platform-dependent and remain **untested** (`BLOCKED`).
+  - Writes to a uniquely created sibling temp file (`create_new` with bounded collision retry), calls `sync_all`, removes only the newly created temp file on failure, and calls `fs::rename`.
+  - **Guarantee distinctions & platform caveats:**
+    1. *File-content synchronization:* `sync_all()` flushes the temporary file contents before rename.
+    2. *Atomic visibility of replacement:* On Linux/POSIX, same-directory `rename(2)` atomically replaces the destination directory entry. Windows `std::fs::rename` replacement semantics are platform-dependent and **untested** (`BLOCKED`); macOS behavior is **unverified / deferred**.
+    3. *Parent-directory synchronization & crash durability:* Parent-directory `fsync` is **not** performed, so full crash durability of the rename directory entry across sudden power loss is **not** claimed.
 
 ## 6. Deferred Items
 
