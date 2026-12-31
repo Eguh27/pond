@@ -1,107 +1,89 @@
 # Pond — Technical Spikes
 
-**Status:** Phase 02 — Specification Only (**Not Implemented**)
+**Status:** Phase 03 — Completed Spike Ledger & Governance
 
-Smallest isolated experiments required to validate Pond's candidate technologies before creating production code.
+Tracks the four isolated technical spikes completed after Phase 02. All spike branches remain unmerged and isolated from `main` so exploratory code never silently becomes production code.
 
 ## Governance and Isolation Rules
 
 Per [engineering-rules.md](engineering-rules.md):
-- Run each spike on its own isolated branch/worktree (e.g., `spike/a-native-window`) or clearly marked disposable spike directory.
+- Each spike runs on its own isolated branch (e.g., `spike/gpui-native-window`) under `spikes/<name>/`.
 - Spikes are an explicit TDD exception and must **never** be silently merged or promoted into production code.
-- Promote validated learnings via documentation/ADRs; re-implement production code cleanly with tests once approved.
-- Do not install global packages or add permanent dependencies to `main` during spikes.
+- Validated learnings enter production through [architecture-decisions.md](architecture-decisions.md) and clean TDD implementation ([phase-04-plan.md](phase-04-plan.md)).
 
-## Recommended Execution Order
+## Completed Spike Verification Ledger
+
+| Spike | Branch | Commit(s) | Verdict | MVP Disposition | Report Location (on Spike Branch) |
+| --- | --- | --- | --- | --- | --- |
+| **Spike A / A.1** — Native Window (`GPUI`) | `spike/gpui-native-window` | `7a30075` → `4a869872c7dc951131cbaf05a8efb809f54f3718` | **CONDITIONAL GO** *(Linux `GO`; Windows & live a11y `BLOCKED`)* | Proceed with conditions (`ADR-001`) | `spikes/gpui-native-window/FINDINGS.md` |
+| **Spike B** — Lua Boundary (`mlua`) | `spike/lua-boundary` | `72db13fa28639fb2b2177b0e3003cd872302b981` | **DEFER** *(Pure Rust `GO`; Lua config `DEFER`; Lua UI `NO-GO`)* | Deferred from MVP (`ADR-006`) | `spikes/lua-boundary/FINDINGS.md` |
+| **Spike C** — Agent Adapter (`ACP` / `Goose`) | `spike/agent-adapter` | `491353304657ba6fc6de9ae0686742e49652a2b5` | **CONDITIONAL GO** *(live LLM streaming `BLOCKED`)* | Proceed with conditions (`ADR-002`) | `spikes/agent-adapter/FINDINGS.md` |
+| **Spike D** — Sandbox Lifecycle (`Docker`) | `spike/sandbox-lifecycle` | `43d0501e96980b82139e81d7ec930b53bf94c34a` | **CONDITIONAL GO** *(technical validation)* | **Excluded from MVP** — preserved as historical research (`ADR-004`) | `spikes/sandbox-lifecycle/FINDINGS.md` |
+
+*Note:* Spike report files live on their respective unmerged spike branches (inspect via `git show <branch>:<path>`).
 
 ```mermaid
 flowchart LR
-    A["Spike A: Native Window (GPUI)"]
-    C["Spike C: Agent Adapter (Goose ACP)"]
-    D["Spike D: Sandbox Lifecycle (Docker)"]
-    B["Spike B: Lua Boundary (Optional)"]
+    A["Spike A/A.1: GPUI (CONDITIONAL GO)"]
+    C["Spike C: ACP / Goose (CONDITIONAL GO)"]
+    B["Spike B: Lua (DEFER)"]
+    D["Spike D: Docker (CONDITIONAL GO - Historical)"]
 
-    A --> C
-    C --> D
-    A -.->|"Only if extensibility needed"| B
+    A --> P4["Phase 04 MVP Slice"]
+    C --> P4
+    B -.->|"Deferred post-MVP"| Post["Post-MVP Candidates"]
+    D -.->|"Excluded from MVP"| Post
 ```
 
-Spike A validates the core native-desktop bet first; Spikes C and D validate execution boundaries; Spike B is optional because the minimal prototype does not require Lua.
+---
+
+### Spike A / A.1 — Native Window (`GPUI`)
+
+- **Status:** Completed (`spike/gpui-native-window`, `7a30075` → `4a869872c7dc951131cbaf05a8efb809f54f3718`).
+- **Hypothesis:** A minimal `gpui` + `gpui_platform` binary compiles and opens a responsive, keyboard-navigable native window on Linux (Wayland/X11 + Vulkan) and Windows (MSVC + DirectX 11).
+- **Verified outcome:**
+  - **Linux (`GO`):** `gpui 0.3.0` + `gpui_platform 0.3.0` compiled on `rustc 1.100.0` (`442` active crates, `645` locked, `4m 16s` release build, `38 MiB` unstripped release binary, `5.6 GiB` `target/`). Warm Wayland startup `94 ms` (`AUTO`), `99 ms` / `83 ms` (`MANUAL`, `~79.0 MiB` RSS); X11 fallback `114 ms` (`AUTO`); `4/4` pure-Rust state tests passed. Manual Hyprland runs confirmed window launch, interaction, resize with live viewport dimension update, and counter updates.
+  - **Caught issues:** `gpui-macros 0.3.0` requires `rustc >= 1.100.0` (`str::trim_prefix` fails on `1.99.1`); default `WindowOptions.app_id = None` leaves Wayland `app_id` empty (`class: ""`).
+- **Open gaps:** Windows 11 MSVC/DirectX 11 (`BLOCKED` — no host/VM), live AT-SPI2/Orca (`BLOCKED` — host a11y disabled, `orca` absent), individual nav/error/keyboard shortcut manual checks (`UNTESTED`), clean second-distro Linux check (`UNTESTED`).
+- **Cleanup:** Spike branch pushed and kept unmerged; `main` untouched.
 
 ---
 
-### Spike A — Native Window (`GPUI`)
+### Spike B — Lua Boundary (`mlua`)
 
-- **Hypothesis:** A minimal `gpui` + `gpui_platform` binary compiles and opens a responsive, keyboard-navigable native window on Linux (Wayland/X11 + Vulkan) and Windows (MSVC + DirectX 11) with acceptable developer ergonomics. **Independently executable before Goose, Docker, or Lua integration.**
-- **Minimal scope:** One window, two-panel layout (navigation sidebar + content view), local navigation state (`Entity<T>`), one keyboard-focusable action button with AccessKit role/label, and a background timer/channel updating visible status text without blocking input.
-- **Dependencies:** Rust stable, `gpui`, `gpui_platform` (`wayland`, `x11` on Linux); OS graphics/windowing prerequisites listed in [technical-validation.md](technical-validation.md).
-- **Success criteria:**
-  - Compiles and launches natively on Linux and Windows without browser components.
-  - Resizing, clicking, and `Tab` / `Enter` keyboard navigation work smoothly while background updates arrive.
-  - At least one OS screen-reader or accessibility inspector confirms the labeled button role/name.
-- **Failure criteria:**
-  - Unresolvable build/linker failure or Vulkan/DirectX startup crash on primary dev hardware.
-  - UI freezes during background channel updates or unusable keyboard focus handling.
-  - Breaking API friction prevents building the two-panel layout within a short bounded spike.
-- **Evidence to collect:** Exact crate versions, required system packages/patches, clean and incremental build times, release binary size, idle/active RAM snapshot, Wayland/X11/Windows launch screenshots or logs, accessibility check notes.
-- **Cross-platform considerations:** Primary targets are Linux (Wayland/X11 feature flags, Vulkan ICD availability) and Windows (MSVC toolchain, VS Build Tools 2022, CMake, DirectX 11/DirectWrite); macOS remains deferred.
-- **Stop condition:** Stop once all success criteria and evidence are recorded, or immediately if a failure criterion triggers or platform workaround churn exceeds a bounded spike effort; do not expand into production views.
-- **Cleanup requirements:** Delete or archive the spike branch/worktree after recording results; leave `main` untouched.
+- **Status:** Completed (`spike/lua-boundary`, `72db13fa28639fb2b2177b0e3003cd872302b981`).
+- **Hypothesis:** `mlua` can execute a constrained configuration/hook script safely without exposing host filesystem/process access or destabilizing the host app.
+- **Verified outcome:**
+  - **Verdict: `DEFER` for MVP** (Approach A Pure Rust `GO`, Approach B Lua config `DEFER` / post-MVP `CONDITIONAL GO`, Approach C Lua UI/extensions `NO-GO` for MVP).
+  - `mlua 0.12.3` (Lua 5.4 `vendored` + `serde`): `35` active crates (`38` locked), `14.43 s` release build, `1.7 MiB` release binary, `~60 µs` avg fresh-VM reload (`72–75 µs` single warm reload, `+0.7–0.8 MiB` RSS across 100 reloads), `10/10` tests passed.
+  - **Empirical security catch:** `Lua::new_with(StdLib::TABLE | STRING | MATH | UTF8, ...)` still left `dofile` reachable until `dofile`, `loadfile`, and `load` were explicitly set to `Value::Nil`.
+- **Open gaps:** Live GPUI integration (`!Send` VM, file watcher/reconciler) and Windows MSVC C build (`UNTESTED`).
+- **Cleanup:** Spike branch pushed and kept unmerged; `mlua` is not added to `main`.
 
 ---
 
-### Spike B — Lua Boundary (`mlua`) *(Optional)*
+### Spike C — Agent Adapter (`ACP` / `goose acp`)
 
-- **Hypothesis:** `mlua` can execute a small, sandboxed configuration/hook script that safely updates simple state without exposing host filesystem/process access or destabilizing the host app.
-- **Minimal scope:** Load one text-only Lua/Luau script (`ChunkMode::Text`), restrict `_ENV` (or enable Luau `sandbox(true)`), apply a memory limit and instruction/interrupt watchdog, expose one read-only state getter and one constrained setter, and test syntax error, runtime error, infinite loop, and memory-exhaustion inputs.
-- **Dependencies:** Rust stable, `mlua` (evaluate Lua 5.4 `vendored` vs. Luau).
-- **Success criteria:**
-  - Valid script updates target state predictably.
-  - Invalid syntax, runtime errors, infinite loops, and over-memory allocations fail cleanly with descriptive errors and without crashing or hanging the host process.
-  - No `os`, `io`, or arbitrary Rust host functions are reachable from the script.
-- **Failure criteria:**
-  - Excessive C-build/toolchain friction across Linux and Windows.
-  - Inability to reliably interrupt runaway scripts or enforce memory caps.
-  - Ergonomic/maintenance cost clearly outweighs benefits over declarative TOML/JSON config.
-- **Evidence to collect:** Feature flags used, compile/binary overhead delta, error output for all 4 failure cases, and a clear go/defer recommendation for ADR-02.
-- **Cross-platform considerations:** Verify C-compiler / `vendored` Lua or Luau build behavior on Linux and Windows (MSVC); macOS remains deferred.
-- **Stop condition:** Stop once all 4 failure cases and valid-script update are recorded, or immediately if toolchain/sandboxing failures trigger; do not wire Lua into production UI.
-- **Cleanup requirements:** Discard spike branch/worktree after capturing results; do not leave `mlua` in `main` unless Option 2 is formally approved.
+- **Status:** Completed (`spike/agent-adapter`, `491353304657ba6fc6de9ae0686742e49652a2b5`).
+- **Hypothesis:** Pond can drive `goose acp` as a managed subprocess over `stdio` behind a thin engine-independent `AgentEngine` contract.
+- **Verified outcome:**
+  - **Verdict: `CONDITIONAL GO`.** `agent-client-protocol 5.10.0` + `tokio 1.55.1` (`87` active crates, `144` locked, `19.05 s` clean `cargo check`).
+  - Live `goose 1.64.0` (internal SDK `2.2.0`) negotiated ACP v1 `initialize` (`protocol_version=1`, `supports_load_session=true`) and shut down cleanly with zero lingering processes.
+  - `7/7` synthetic ACP v1 `stdio` tests passed in `0.09 s` (thoughts, tool calls/updates, text chunks, `AllowOnce`/`Deny` permissions, `session/cancel`, `BinaryNotFound`, abrupt `exit 42` with `stderr` tail).
+  - **Key implementation findings:** `session/new` fails with `Configuration value not found: GOOSE_PROVIDER` when unconfigured (separate health probe from provider readiness); async/permission work inside `on_receive_request` deadlocks unless spawned via `cx.spawn`; set `GOOSE_DISABLE_KEYRING=1` for unattended sessions (`DOC`).
+- **Open gaps:** Live Goose LLM token streaming/tools/cancel (`BLOCKED` — no provider/API key configured on host) and Windows `stdio` lifecycle (`UNTESTED`).
+- **Cleanup:** Spike branch pushed and kept unmerged; `main` untouched.
 
 ---
 
-### Spike C — Agent Adapter (`goose acp`)
+### Spike D — Sandbox Lifecycle (`Docker`) *(Historical Research — Excluded from MVP)*
 
-- **Hypothesis:** Pond can drive `goose acp` as a managed subprocess over `stdio` behind Pond's `AgentEngine` contract, streaming updates, handling permission requests, cancelling turns, and cleanly exiting without leaking Goose types above the adapter.
-- **Minimal scope:** CLI/library probe (no full UI required) implementing `AgentEngine` with `MockEngineAdapter` and `GooseAcpAdapter`: run `initialize`, `session/new`, `session/prompt`, capture `session/update` chunks and `requestPermission`, respond with deny, trigger `session/cancel`, and test missing-binary and invalid-provider failure paths.
-- **Dependencies:** Rust stable, local `goose` binary installed on test machine (explicitly approved before installing), valid provider env var or mock endpoint if testing live turns.
-- **Success criteria:**
-  - Subprocess starts, negotiates `initialize`, streams structured Pond events, respects `requestPermission` denial, and cancels without hanging.
-  - Terminating the host exits the `goose acp` child cleanly (no orphan process).
-  - Swapping to `MockEngineAdapter` requires zero changes to caller logic.
-- **Failure criteria:**
-  - Undocumented protocol mismatches, unrecoverable `stdio` deadlocks, or orphaned child processes on cancel/exit.
-  - Keyring failures block headless execution even with env-var configuration.
-- **Evidence to collect:** Exact `goose --version`, captured sanitized JSON-RPC transcript (`initialize`, `session/new`, `session/update`, `requestPermission`, `cancel`), orphan-process check (`ps`/Task Manager), Windows `stdio` notes if tested.
-- **Cross-platform considerations:** Verify `stdio` pipe buffering, EOF/termination semantics, and keyring vs. env-var secret behavior on Linux first and Windows second; macOS remains deferred.
-- **Stop condition:** Stop once streaming, permission denial, cancellation, and clean exit are verified (or a failure criterion triggers); do not build UI chat views inside this spike.
-- **Cleanup requirements:** Terminate test processes, remove temporary test session/config files, never commit API keys or personal logs, and dispose of spike branch/worktree.
-
----
-
-### Spike D — Sandbox Lifecycle (`Docker`)
-
-- **Hypothesis:** A thin `SandboxAdapter` can detect Docker availability, create a constrained temporary workspace container, run a harmless command, clean up deterministically, and degrade cleanly when Docker is absent or stopped.
-- **Minimal scope:** Detect Docker daemon status; when available, launch a minimal pre-pulled container with `--network none`, `--cpus`, `--memory`, `--pids-limit`, non-root `--user`, and a disposable temp bind mount; verify write/read inside mount, stop/remove container, and test the exact same flow with Docker unreachable.
-- **Dependencies:** Rust stable, Docker Engine (already `29.10.2` on Linux host; test Rootless if configured) and a small local test image.
-- **Success criteria:**
-  - Clean detection returns structured status (`available` vs. `unavailable` with reason) without panicking.
-  - Network access inside container is blocked; resource limits apply; file permissions on mounted temp dir are documented accurately.
-  - Container is removed deterministically after completion, failure, or simulated interruption (labeled for sweep).
-- **Failure criteria:**
-  - Unrecoverable container/file-ownership locks on Linux host or WSL 2 bind mounts.
-  - Unclear error handling or crashes when Docker daemon is stopped or missing.
-- **Evidence to collect:** Docker version, Rootless vs. rootful notes, exact flags tested, UID/GID ownership result on created files, orphan-container check (`docker ps -a`), unavailable-state output.
-- **Cross-platform considerations:** Linux covers native Docker Engine and Rootless UID/GID bind-mount behavior; Windows covers Docker Desktop over WSL 2 (no Rootless mode, avoid `/mnt/c` bind mounts); macOS remains deferred.
-- **Stop condition:** Stop once both available and unavailable lifecycle flows are recorded (or a failure criterion triggers); do not add image management or container UI.
-- **Cleanup requirements:** Remove test containers and temp directories created by the spike; keep no lingering images/volumes beyond what existed prior; remove spike branch/worktree.
+- **Status:** Completed (`spike/sandbox-lifecycle`, `43d0501e96980b82139e81d7ec930b53bf94c34a`).
+- **MVP disposition:** **Excluded from MVP** by explicit Phase 03 user decision (`ADR-004`). Preserved intact as historical technical research — not deleted or invalidated.
+- **Hypothesis:** A thin `SandboxBackend` can detect Docker availability, run a constrained disposable workspace container, persist workspace files independently of container lifetime, and clean up deterministically.
+- **Verified outcome:**
+  - **Technical verdict: `CONDITIONAL GO`.** Zero external Rust crates (`std::process::Command`), `0.49 s` debug build, `5.8 MiB` debug binary, `9/9` unit + live `Docker 29.10.2` tests (`3.07 s`).
+  - Verified non-root `1000:1000`, `--read-only` rootfs, `--network none`, `--cap-drop ALL`, `no-new-privileges`, cgroup v2 flags, workspace persistence, timeout, external kill (Docker 29.x exit code `1` with daemon error prefix), and RAII cleanup.
+  - Documented rootful daemon trust (`docker` group = root-equivalent), shared host kernel limitation, and evaluator availability risks.
+- **Open gaps (if revisited post-MVP):** Linux Rootless mode and Windows Docker Desktop/WSL 2 (`UNTESTED`).
+- **Cleanup:** Spike branch pushed and kept unmerged as historical reference; no Docker code enters MVP.

@@ -1,0 +1,86 @@
+# Pond — Phase 04 Implementation Plan (Boundaries Only)
+
+**Status:** Phase 03 — Planning Only (**Not Implemented**)
+
+Small, dependency-conscious implementation plan translating [architecture-decisions.md](architecture-decisions.md), [tool-integration.md](tool-integration.md), and [minimal-prototype-spec.md](minimal-prototype-spec.md) into a clean, TDD-backed vertical slice. **Do not copy spike code wholesale into production** without review, conformance to [engineering-rules.md](engineering-rules.md), and automated tests.
+
+## 1. Repository Layout & Dependency Budget
+
+To keep pure-Rust Core TDD fast and avoid recompiling GPUI's `442` active Linux crates during domain/adapter tests, use a minimal two-crate Cargo workspace (justified concretely by Spike A's `4m 16s` release / `6.3 s` incremental relink cost):
+
+- Workspace root `rust-toolchain.toml` (`channel = "1.100.0"`, `rustfmt`, `clippy`) so repository-root `cargo` commands select `1.100.0` automatically.
+- `crates/pond-core/` — GPUI-free domain library: app state, session lifecycle, config, local file persistence, `AgentEngine` contract, `MockEngineAdapter`, `GooseAcpAdapter`, external tool registry.
+- `crates/pond-desktop/` — Thin GPUI shell: neutral design tokens, views (`Overview`, `Conversation`, `Settings`), execution-context bar, permission prompt modal/panel, event-loop wiring.
+
+**Expected direct dependencies (justify any addition before adding):**
+- `pond-core`: `agent-client-protocol` (pinned compatible v5.x), `tokio` (minimal features: `rt-multi-thread`, `macros`, `sync`, `time`, `process` only as needed), `serde`, plus one config/data format crate (`serde_json` or `toml` — keep to the minimum required).
+- `pond-desktop`: `pond-core`, `gpui = "0.3.0"`, `gpui_platform = "0.3.0"` (Linux `wayland,x11`), pinned in `Cargo.lock`.
+- **Forbidden in Phase 04:** Docker/container crates, `mlua`, custom MCP client crates, SQLite/DB engines, HTTP/web server crates, daemon/tray frameworks, Telegram SDKs, scheduler crates, extra GPUI UI-kit crates.
+
+## 2. Ordered Implementation Slices
+
+Execute incrementally with TDD for `pond-core` and bounded verification at each slice:
+
+### Slice 1 — Native GPUI Application Foundation (`pond-desktop`)
+- Pin `rust-toolchain.toml` (`channel = "1.100.0"`, `rustfmt`, `clippy`).
+- Open standalone native window (`Overview`, `Conversation`, `Settings` routes) with explicit `WindowOptions.app_id` (fixes Spike A empty Wayland `app_id`).
+- Define a small 3-tier neutral native design token struct (primitive → semantic → component), WCAG AA contrast targets, logical `Tab`/`Shift+Tab` focus order, `Escape` dismissal, `Ctrl+Q` quit, and AccessKit roles/labels.
+- **Done when:** Clean Linux build launches natively with route switching and non-empty Wayland `app_id`.
+
+### Slice 2 — Application State & Non-Secret Config (`pond-core`)
+- Pure-Rust state struct holding active route, workspace `cwd`, selected engine mode (`Mock` vs. `Goose` — explicit, never silent fallback), config path, and execution-context snapshot.
+- Load/save non-secret local config (TOML/JSON) with explicit validation and safe defaults; reject or strip unknown secret fields rather than persisting API keys.
+- **Done when:** Pure-Rust unit tests cover defaults, valid/invalid config parsing, and persistence without GPUI.
+
+### Slice 3 — Session Lifecycle & Local Transcript Persistence (`pond-core`)
+- Single active session state machine: `Idle`, `Starting`, `Ready`, `Streaming`, `AwaitingPermission`, `Cancelling`, `Error`.
+- Bounded event reducer handling `TextChunk`, `ThoughtChunk`, `ToolActivity`, `PermissionRequested`, `Completed`, `Failed`.
+- Append/read local JSON/JSONL session records in user data directory.
+- **Done when:** Unit tests verify valid/invalid state transitions and restart transcript reload.
+
+### Slice 4 — Agent Adapter Interface & `MockEngineAdapter` (`pond-core`)
+- Define Pond-owned `AgentEngine` trait, normalized commands/events, and typed errors (`NotFound`, `NotConfigured`, `PermissionDenied`, `Timeout`, `ProcessExited`, `ProtocolError`). Zero ACP or Goose imports in public signatures.
+- Implement deterministic offline `MockEngineAdapter` producing streamed thoughts, tool activity, one permission prompt (`Approve`/`Deny`), and cancellable turns.
+- **Done when:** End-to-end session tests pass offline using only `MockEngineAdapter`.
+
+### Slice 5 — ACP Subprocess Communication (`GooseAcpAdapter` in `pond-core`)
+- Implement `AgentEngine` for `goose acp` over `stdio` behind `agent-client-protocol`.
+- Separate binary/protocol health probing (`initialize`) from provider readiness (`session/new` — map missing `GOOSE_PROVIDER` to `NotConfigured`).
+- Set `GOOSE_DISABLE_KEYRING=1` when managing credentials via env vars or headless sessions.
+- Spawn async/permission work inside `cx.spawn` rather than inline in `on_receive_request` (prevents Spike C deadlock).
+- Capture bounded sanitized `stderr` tail on crash; enforce bounded cancel wait and guaranteed child-process cleanup on drop/exit.
+- **Done when:** Synthetic ACP v1 test suite (streaming, `AllowOnce`/`Deny`, `session/cancel`, missing binary, abrupt exit) passes in `cargo test` plus live `goose initialize` check when `goose` is installed.
+
+### Slice 6 — Permission & Execution-Context Presentation (`pond-desktop`)
+- Add persistent execution-context bar displaying active engine/mode (clearly labeling **Mock Engine** vs. live **Goose**), exact `cwd`, active integration count, and explicit **"Host Environment — No Sandbox"** notice.
+- Render blocking `Approve`/`Deny` prompt showing tool name, `origin`, raw inputs, and execution context. Never default to auto-approve.
+- Render honest `NotFound`, `NotConfigured`, `ProcessExited`, and `PermissionDenied` banners without crashing or silently switching to `Mock`.
+- **Done when:** Manual interactive walkthrough verifies every state in [minimal-prototype-spec.md](minimal-prototype-spec.md) Section 4.
+
+### Slice 7 — External Tool Integration Boundaries (`pond-core` + `pond-desktop`)
+- Implement read-only tool registry probing configured paths / known user locations / `PATH` with short timeouts ([tool-integration.md](tool-integration.md)).
+- Display capability metadata, status, and actionable manual setup guidance in *Overview* / *Settings*.
+- Pass only explicitly enabled, user-approved `mcpServers` entries into ACP `session/new`.
+- Verify zero default generic/unrestricted shell executor, zero silent installations, and zero silent execution fallbacks.
+- **Done when:** Unit tests verify missing/available/misconfigured detection and approved-only MCP pass-through.
+
+## 3. Verification Gates & Exit Criteria
+
+Required before considering Phase 04 complete:
+1. `cargo fmt --check`
+2. `cargo clippy --all-targets -- -D warnings`
+3. `cargo test -p pond-core` (passes without GPUI, Goose, or network)
+4. `cargo build --release -p pond-desktop` (record updated crate count, build time, binary size)
+5. Manual Linux interactive smoke test covering navigation, resize, keyboard focus, `Mock` streaming/permission/cancel, error banners, non-empty Wayland `app_id`, and clean shutdown (no orphan processes).
+6. Explicitly report remaining open gates (do not claim verified if unavailable):
+   - Windows 11 MSVC/DirectX 11 build & native launch.
+   - Live Goose LLM streaming turn with configured provider.
+   - Live AT-SPI2/Orca and Windows Narrator screen-reader inspection.
+
+## 4. Explicit Non-Goals for Phase 04
+
+- Docker, sandboxes, or container lifecycle (`ADR-004`).
+- Lua scripting or dynamic widgets (`ADR-006`).
+- Custom Pond-owned MCP client (`ADR-005`).
+- Generic/unrestricted shell executor (`ADR-005`).
+- Telegram channel, scheduling, background daemon, multi-agent orchestration, runtime Obsidian skill loading, or installer/code-signing pipelines.

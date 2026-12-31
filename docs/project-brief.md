@@ -1,106 +1,107 @@
 # Pond — Project Brief
 
-**Status:** Phase 00 — Repository Foundation & Project Brief (**Preliminary**)
+**Status:** Phase 03 — Revised Project Brief (Updated from Phase 00 Preliminary Scope)
 
-This document defines the initial scope, product philosophy, preliminary architecture, platform targets, engineering principles, and open risks for Pond. Architecture and technology choices listed here are preliminary and remain subject to validation before implementation.
+This document defines the scope, product philosophy, architectural direction, platform targets, engineering principles, and open risks for Pond. Phase 03 consolidated architecture decisions in [architecture-decisions.md](architecture-decisions.md) supersede Phase 00's preliminary sandbox/Docker MVP candidate while preserving historical context. Technology candidates marked `CONDITIONAL GO`, `DEFER`, `BLOCKED`, or `UNTESTED` are not yet confirmed production capabilities.
 
 ## 1. Project Identity
 
 - **Project Name:** Pond
-- **Short Description:** A standalone native desktop AI agent workspace for orchestrating agents, tools, skills, tasks, automation, and isolated execution environments through a unified interface.
+- **Short Description:** A standalone native desktop AI agent workspace for orchestrating agents, external tools, skills, and tasks through a unified interface in the user's existing execution environment.
 - **Product Vision:** Deliver a standalone native desktop application (opening its own window, without requiring a browser) with a minimalist, modern, intentional interface, explicit human-controlled permissions, visible execution, and replaceable underlying execution engines. Pond is **not** intended to be a graphical wrapper around Goose; Goose is an initial candidate execution engine behind an adapter boundary.
-- **Problem Statement:** AI agent workflows are commonly fragmented across CLI tools, browser tabs, scattered notes and skill files, ad-hoc automation scripts, and manual container setups. This fragmentation makes execution hard to observe, hard to control safely, and tightly coupled to a single agent engine.
-- **Intended Users:** Developers, technical operators, and power users who run local or hybrid AI agent workflows and want native desktop ergonomics, explicit permission boundaries, isolated execution environments, and portable, reusable capabilities.
+- **Problem Statement:** AI agent workflows are commonly fragmented across CLI tools, browser tabs, scattered notes and skill files, and ad-hoc automation scripts. This fragmentation makes execution hard to observe, hard to control safely, and tightly coupled to a single agent engine.
+- **Intended Users:** Developers, technical operators, and power users who run local or hybrid AI agent workflows and want native desktop ergonomics, explicit permission boundaries, transparent execution context, and portable, reusable capabilities.
 
 ## 2. Product Philosophy
 
-- **One unified workspace:** Manage agent conversations, tasks, schedules, tools, skills, and execution environments from a single desktop interface.
+- **One unified workspace:** Manage agent conversations, tasks, tools, and configuration from a single desktop interface (with scheduling, runtime skills, and messaging channels deferred beyond the initial MVP).
 - **Modular agent orchestration:** Keep orchestration boundaries clear so capabilities can be validated and evolved incrementally without monolithic coupling.
 - **Engine independence:** Isolate agent runtimes behind an adapter contract so engines remain replaceable.
 - **Native-first experience:** Prioritize a standalone native window, responsive interaction, and resource efficiency over browser-based shells.
 - **Reusable capabilities:** Reuse existing sources of truth (such as the user's Obsidian vault skill collections) instead of duplicating them into Pond-specific copies.
-- **Human-controlled permissions:** Require explicit boundaries and user approval for sensitive actions, tool access, and external integrations.
+- **Human-controlled permissions:** Require explicit boundaries and user approval for sensitive actions, tool access, and external integrations. **Application-level permissions are user-consent controls and do not constitute OS-level isolation.**
 - **Transparent execution:** Surface execution progress, tool usage, state transitions, and failures clearly rather than hiding agent behavior.
 - **Minimal operational complexity:** Prefer simple, explicit components and justified dependencies over heavyweight infrastructure.
 
 ## 3. Functional Scope — MVP (Candidate Scope)
 
-The items below are **candidate MVP capabilities** intended for progressive, verifiable milestones — not a requirement to implement everything at once.
+The items below reflect the **revised Phase 03 MVP direction** intended for progressive, verifiable milestones — not a claim that implementation is complete.
 
-- Native desktop application shell opening a standalone window.
-- Agent engine adapter defining a replaceable execution boundary.
-- Basic chat and task workspace.
-- Execution progress visibility (status, steps, tool calls, outputs, errors).
-- Existing skill loading from established external sources without duplicating them.
-- Basic MCP integration for external tools.
-- Isolated execution environment with explicit lifecycle management.
-- Basic task scheduling.
-- Initial Telegram channel integration.
-- Basic persistent session and task state.
-- Essential configuration and setup.
+- Standalone native desktop application shell (Rust + GPUI — `CONDITIONAL GO`, Windows 11 & live accessibility open).
+- Engine-independent agent integration (ACP adapter initially targeting Goose + offline `MockEngineAdapter` — `CONDITIONAL GO`, live LLM streaming & Windows `stdio` open).
+- Basic chat/conversation and task workspace with visible execution context.
+- Execution progress visibility (status, steps, tool activity, outputs, typed errors).
+- **Existing user execution environment** — **no sandbox, container manager, or Docker in MVP** (`ADR-004`; Spike D preserved as historical research).
+- **External tools independently installed and managed by the user:** Pond detects, registers, configures, and delegates tool/MCP execution to the active engine without duplicating an MCP client, without a default generic/unrestricted shell executor, and without silent installs or silent fallbacks ([tool-integration.md](tool-integration.md), `ADR-005`).
+- Explicit human permission prompts and visible execution context (**application-level permissions do not constitute OS-level isolation**, `ADR-007`).
+- Basic persistent session state and non-secret local configuration (no mandatory background daemon or web server for MVP, `ADR-003`).
 
-## 4. Out of Scope (Deferred)
+*Phase 00 note:* Runtime Obsidian skill loading, task scheduling, and Telegram channel integration remain deferred beyond the initial MVP vertical slice.
 
-The following capabilities are explicitly deferred beyond the initial release:
+## 4. Out of Scope (Deferred or Excluded from MVP)
 
+The following capabilities are explicitly excluded from or deferred beyond the initial release:
+
+- Sandbox, container manager, or Docker execution environments (**excluded from MVP** per `ADR-004`; Spike D preserved as historical research).
+- Embedded Lua scripting and Lua-driven UI layers (**deferred** per `ADR-006`, Spike B).
+- Mandatory background daemon / OS service or local web server for MVP (`ADR-003`).
+- Custom Pond-owned MCP client and default generic/unrestricted shell executor (`ADR-005`).
+- Runtime skill loading from Obsidian vaults, task scheduling, and Telegram channel integration.
 - Full visual workflow builder.
 - Plugin marketplace.
 - Advanced multi-agent coordination.
 - Remote web dashboard.
 - Complex autonomous self-modification.
-- Additional messaging channels beyond the initial Telegram integration.
+- Additional messaging channels beyond any future initial integration.
 
-## 5. Preliminary Architecture
+## 5. Architecture Direction
 
-**Status:** Preliminary / Proposed — Not Finalized.
+**Status:** Phase 03 Consolidated — see [architecture-overview.md](architecture-overview.md) and [architecture-decisions.md](architecture-decisions.md) for full details and open conditions.
 
-Pond separates presentation, core orchestration, and external integrations so core behavior stays independent of any single UI toolkit, engine, runtime, or messaging provider.
+Pond separates presentation, core orchestration, and external integrations so core behavior stays independent of any single UI toolkit, engine, or tool provider.
 
-- **Pond Desktop:** Standalone native application shell responsible for windowing, layout, user interaction, rendering execution state, and any optional scripting or configuration surface. Contains no core orchestration logic.
-- **Pond Core:** Central domain layer handling sessions, tasks, scheduling, permission gating, lifecycle coordination, and execution events. Designed to be tested independently of the desktop UI.
-- **Agent Engine Adapters:** Replaceable boundary translating between Pond Core and concrete agent engines. Goose is the initial candidate engine.
-- **Sandbox Runtime:** Manages isolated execution environments (creation, execution, cleanup, resource/access boundaries). Docker is the initial candidate pending validation.
-- **Skills and Knowledge:** Read/reference layer consuming existing skill and knowledge sources (such as the user's Obsidian vault `webdev` and `appdev` collections) without duplicating them into the repository.
-- **MCP and External Tools:** Connects to external tools via MCP while routing tool invocations through explicit permission checks.
-- **Messaging Channel Adapters:** Bridges external messaging platforms with Pond Core. Telegram is the initial candidate channel.
-- **Persistent State:** Local storage for sessions, tasks, schedules, execution history, and essential configuration. The storage mechanism is not yet chosen.
+- **Pond Desktop:** Standalone native application shell responsible for windowing, layout, user interaction, execution-context display, permission prompts, and rendering execution state. Contains no core orchestration logic.
+- **Pond Core:** Single-process, GPUI-independent domain layer handling sessions, permission gating, lifecycle coordination, tool registry state, and execution events. Designed to be tested independently of the desktop UI.
+- **Agent Engine Adapters:** Replaceable boundary translating between Pond Core and concrete agent engines (`GooseAcpAdapter` candidate and offline `MockEngineAdapter`).
+- **External Tool Registry:** Read-only discovery, capability metadata, and user-configured integration/MCP visibility without duplicating tool execution ([tool-integration.md](tool-integration.md)).
+- **User Host Environment (No Sandbox Isolation):** Execution runs directly in the user's existing environment; **no sandbox runtime or Docker manager is included in MVP** (Spike D is preserved separately as historical research).
+- **Skills and Knowledge:** Obsidian vault audited in Phase 01 as dev-only contributor guidance ([skill-map.md](skill-map.md)). Runtime skill loading is deferred.
+- **Messaging Channel Adapters:** Deferred beyond MVP (Telegram remains a future candidate).
+- **Persistent State:** Non-secret local TOML/JSON configuration and JSON/JSONL session records (`ADR-003`).
 
 ```mermaid
 flowchart TD
-    Desktop["Pond Desktop (Native Shell)"]
-    Core["Pond Core (Orchestration, Permissions, Scheduling)"]
-    Engine["Agent Engine Adapters (e.g., Goose)"]
-    Sandbox["Sandbox Runtime (e.g., Docker)"]
-    Skills["Skills & Knowledge (Obsidian Vault)"]
-    MCP["MCP & External Tools"]
-    Channels["Messaging Channel Adapters (e.g., Telegram)"]
-    State["Persistent State (Local Storage)"]
+    Desktop["Pond Desktop (Native Shell & Execution Context)"]
+    Core["Pond Core (Orchestration, Sessions, Permissions)"]
+    Tools["External Tool Registry (Discovery & Metadata)"]
+    Engine["Agent Engine Adapters (ACP / Goose, MockEngine)"]
+    Host["User Host Environment (No Sandbox Isolation)"]
+    State["Persistent State (Local Non-Secret Files)"]
 
     Desktop <--> Core
+    Core <--> Tools
     Core <--> Engine
-    Core <--> Sandbox
-    Core --> Skills
-    Core <--> MCP
-    Core <--> Channels
+    Tools -.->|"Read-only probe"| Host
+    Engine <-->|"Delegated tools & MCP"| Host
     Core <--> State
 ```
 
-### Preliminary Technology Direction
+### Technology Direction (Post-Spikes A–D)
 
-No technology listed below is treated as unconditionally locked in prior to validation.
+No `CONDITIONAL GO`, `DEFER`, `BLOCKED`, or `UNTESTED` item below is treated as a confirmed production capability.
 
-| Concern | Candidate | Status |
+| Concern | Candidate / Choice | Phase 03 Status |
 | --- | --- | --- |
-| UI framework | GPUI | **Proposed / Requires Validation** |
-| UI scripting / configuration layer | Lua | **Proposed / Requires Validation** |
-| Initial agent engine | Goose | **Proposed / Requires Validation** |
-| Sandbox runtime | Docker | **Proposed / Requires Validation** |
-| Skill and knowledge source | Existing Obsidian vault (`webdev`, `appdev`) | **Proposed — Audit in Phase 01** |
-| External tool integration | MCP | **Proposed / Requires Validation** |
-| Initial messaging channel | Telegram | **Proposed / Requires Validation** |
-| Feature development isolation | Git worktrees | **Proposed — Repository not yet Git-initialized** |
-| Persistent state backend | TBD | **Open Decision** |
-| Desktop-to-Core process model (in-process vs. local daemon/IPC) | TBD | **Open Decision** |
+| UI framework | Rust + GPUI (`gpui 0.3.0`) | **Conditional Go (`ADR-001` — Linux verified; Windows 11 & live a11y `BLOCKED`)** |
+| Scripting / UI layer | Lua (`mlua 0.12.3`) | **Deferred (`ADR-006` — Spike B; Lua UI rejected for MVP)** |
+| Initial agent engine | Goose via ACP (`goose acp`) | **Conditional Go (`ADR-002` — live `initialize` & synthetic ACP verified; live LLM streaming `BLOCKED`, Windows `stdio` `UNTESTED`)** |
+| Sandbox runtime | Docker | **Excluded from MVP (`ADR-004` — Spike D preserved as historical research)** |
+| External tool integration & MCP | Host policy/metadata in Pond; engine-owned MCP client | **Accepted MVP Boundary (`ADR-005`; user-installed tools)** |
+| Persistent state backend | Local non-secret TOML/JSON/JSONL files | **Accepted MVP Baseline (`ADR-003`)** |
+| Process model | Single Pond process, in-process channels; no mandatory daemon or web server | **Accepted MVP Baseline (`ADR-003`)** |
+| Skill and knowledge source | Existing Obsidian vault (`appdev`, `webdev`) | **Audited in Phase 01 ([skill-map.md](skill-map.md); dev-only; runtime loading deferred)** |
+| Initial messaging channel | Telegram | **Deferred (post-MVP)** |
+| Feature development isolation | Git branches / worktrees | **Active ([engineering-rules.md](engineering-rules.md))** |
 
 ## 6. Platform Targets
 
@@ -121,47 +122,33 @@ No platform support is claimed until builds and runtime behavior are tested on e
 - **No placeholder functionality presented as complete:** Clearly distinguish planned or stubbed capabilities from working features.
 - **Explicit configuration:** Avoid hidden magic, implicit side effects, or undocumented defaults.
 - **Progressive validation:** Prove risky assumptions with small, verifiable milestones before expanding scope.
-- **Security-conscious permissions:** Enforce explicit boundaries around filesystem, sandbox, MCP tools, and messaging channels.
+- **Security-conscious permissions:** Enforce explicit boundaries around host filesystem access, external tools, MCP integrations, and future messaging channels; application-level permission prompts are user-consent controls and do not constitute OS-level isolation.
 - **Maintainability over cleverness:** Favor straightforward, readable designs over clever indirection.
 - **Measurable performance rather than assumed performance:** Base performance claims on actual measurements once runnable code exists.
 
 ## 8. Constraints, Risks, Assumptions, and Open Questions
 
-### Verified Facts (Phase 00)
+### Historical Baseline (Phase 00)
 
-- The workspace directory (`/mnt/shared/Project/agent/pond`) was empty prior to Phase 00.
-- No Git repository is initialized in the workspace.
-- The user's Obsidian vault is not located inside the workspace; existing `webdev` and `appdev` skills were not read, modified, or duplicated in Phase 00.
+- Prior to Phase 00, the workspace was empty with no Git repository. Git (`main`), Phase 01 skill audit, Phase 02 validation, and isolated Spikes A–D have since been completed; see [technical-spikes.md](technical-spikes.md) and [architecture-decisions.md](architecture-decisions.md).
 
-### Key Risks Requiring Validation
+### Key Active Risks & Open Gates
 
-- **GPUI maturity and API stability:** Potential breaking API changes, ecosystem gaps, and uneven platform support across Windows and Linux.
-- **Lua integration feasibility:** Embedding complexity, runtime safety, debugging ergonomics, and whether Lua adds real value over simpler configuration for MVP.
-- **Native cross-platform differences:** Windowing, rendering, filesystem paths, notifications, tray/background behavior, and permissions differ across Windows, Linux, and macOS.
-- **Packaging complexity:** Distributing a native binary alongside optional runtime dependencies (engine binaries, sandbox runtime requirements, config assets).
-- **Sandbox lifecycle management:** Container startup/teardown reliability, orphaned resources, volume mounting, permissions, and handling environments where Docker is unavailable or unstarted.
-- **Engine compatibility:** Upstream changes in Goose (CLI, RPC, or library interfaces), streaming progress events, cancellation semantics, and error reporting.
-- **Background service behavior:** How task scheduling and Telegram listening behave when the desktop window is closed or the host sleeps.
-- **Integration permission boundaries:** Preventing unintended host access through MCP tools, skills, sandbox mounts, or remote Telegram commands.
-- **Potential overengineering:** Premature multi-process architecture, excessive scripting layers, or speculative plugin systems slowing down MVP validation.
+Active risks, mitigations, and validation methods are maintained in [risk-register.md](risk-register.md) (notably host-environment execution without OS-level isolation `R-06`, Windows 11 & live accessibility gaps `R-02`, GPUI pre-1.0 churn & undeclared `rustc 1.100.0` MSRV `R-01`, live Goose LLM streaming `R-04`, and external-tool consent `R-11`).
 
 ### Architectural Assumptions
 
-- Initial MVP targets a single-user, local-first desktop workflow.
-- Existing Obsidian vault skill collections (`webdev`, `appdev`) can be referenced or parsed without duplicating them inside Pond.
+- Initial MVP targets a single-user, local-first desktop workflow in the user's existing execution environment (no mandatory daemon, web server, or sandbox).
+- External tools and agent engines are independently installed and managed by the user; Pond provides explicit offline `MockEngineAdapter` mode when live engines are unavailable.
 - A native desktop UI can communicate cleanly with Pond Core without blocking interaction during long-running agent runs.
-- Where isolated execution is required, users have a supported sandbox runtime installed and available (to be confirmed during validation).
 
-### Open Questions (Intentionally Left Open)
+### Remaining Open Questions
 
-- Should Pond Core run in-process with Pond Desktop or as a separate local background daemon/service over IPC (especially for scheduling and Telegram when the UI is closed)?
-- Is GPUI ready for practical Windows and Linux development for Pond's MVP UI requirements?
-- Is Lua necessary for MVP configuration/UI scripting, or should it be deferred behind plain declarative config?
-- What integration interface will the initial Goose adapter use (CLI, RPC, or direct library)?
-- Is Docker the right initial sandbox runtime, or should an alternative/lighter isolation strategy be considered?
-- What local persistence backend fits MVP needs with minimal operational complexity?
-- What authentication, allowlisting, and approval flow will govern Telegram commands?
-- When should Git be initialized for this repository, and what branch/worktree conventions will be used?
+- How will GPUI and `goose acp` `stdio` behave on a native Windows 11 MSVC/DirectX 11 host?
+- How do live screen readers (AT-SPI2/Orca on Linux, Narrator on Windows) interact with GPUI's AccessKit output?
+- How does live `goose acp` streaming, tool approval, and cancellation behave once an LLM provider is configured?
+- What post-MVP conditions would justify revisiting Lua configuration (Spike B) or isolated sandboxes (Spike D)?
+- What authentication, allowlisting, and approval flow will govern Telegram commands and background scheduling when deferred features enter scope?
 
 ## 9. Success Criteria
 
@@ -169,8 +156,9 @@ Observable milestone criteria for future phases (no unmeasured benchmark numbers
 
 - The native desktop application launches in its own standalone window.
 - Pond Desktop communicates reliably with Pond Core across a defined boundary.
-- Agent execution progress, outputs, and failures are visible in the workspace.
+- Agent execution progress, outputs, tool activity, and typed failures are visible in the workspace.
 - Agent engine implementations remain replaceable behind the adapter boundary.
-- Execution environments run isolated from the host with predictable creation and cleanup.
+- Execution context (`cwd`, active engine, host-environment notice) and explicit human permission prompts are visible without claiming OS-level isolation.
+- Spawned engine subprocesses terminate cleanly with zero orphan processes.
 - Pond Core functionality can be tested independently of the desktop UI.
 - Builds and basic execution are verified on target platforms (Windows and Linux first; macOS separately).
