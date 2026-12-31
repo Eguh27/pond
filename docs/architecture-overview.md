@@ -49,7 +49,7 @@ flowchart TD
 
 ## 2. Engine-Independent Adapter Boundary
 
-Pond Core interacts with any agent engine through one small contract verified in Spike C (`spike/agent-adapter`, `4913533`). Zero ACP SDK or Goose types cross above the adapter:
+Pond Core interacts with any agent engine through one small contract verified in Spike C (`spike/agent-adapter`, `4913533`). Zero ACP SDK or Goose types cross above the adapter. *Slice 4 note:* The synchronous `AgentAdapter` trait, `MockAdapter`, and `SessionCoordinator` are implemented in `pond-core` ([agent-adapter.md](agent-adapter.md)); live `GooseAcpAdapter` subprocess/ACP integration remains deferred to Slice 5. Planned conceptual contract:
 
 - **Commands (Core → Adapter):**
   - `probe_availability()` → checks binary presence and ACP `initialize` health/version separately from provider readiness.

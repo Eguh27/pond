@@ -2,7 +2,7 @@
 
 Pond is a lightweight, native AI agent workspace built around your existing tools.
 
-**Status:** Phase 04 Slice 3 — Native application foundation, visual design system, non-secret TOML config/state, and session lifecycle/JSONL transcript store in `pond-core`. No agent engine is connected yet.
+**Status:** Phase 04 Slice 4 — Native application foundation, visual design system, non-secret TOML config/state, session lifecycle/JSONL transcript store, and engine-independent `AgentAdapter` + deterministic `MockAdapter` in `pond-core`. Real Goose/ACP integration is deferred to Slice 5.
 
 ## Development Setup (Linux)
 
@@ -29,4 +29,5 @@ cargo run -p pond-desktop
 - [Visual Design System](docs/design-system.md)
 - [Configuration & State Boundaries](docs/configuration.md)
 - [Session Lifecycle & Transcript Boundaries](docs/session-transcript.md)
+- [Agent Adapter Architecture](docs/agent-adapter.md)
 - [Phase 04 Plan](docs/phase-04-plan.md)
