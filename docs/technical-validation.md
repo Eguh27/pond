@@ -58,7 +58,7 @@ Evaluation of Pond's candidate technologies against primary documentation and lo
 | --- | --- | --- | --- |
 | **1. GPUI with Rust only** (declarative TOML/JSON config) | Simplest build and debugging; compile-time safety; smallest runtime surface; full native AccessKit control. | Less runtime extensibility without recompilation. | **Use for Minimal Prototype** (zero scripting dependency needed to validate core architecture). |
 | **2. GPUI with Lua config & behavior hooks** (Rust owns UI and security) | Keeps UI type-safe and accessible while enabling user-editable config, themes, keymaps, or narrow hooks later. | Extra runtime, embedding glue, script error UX, and sandbox hardening. | **Optional / Deferred pending Spike B** (adopt only if concrete extensibility value is shown). |
-| **3. GPUI with Lua-driven UI declaration layer** | Dynamic UI layouts without recompiling Rust. | High marshaling cost, brittle debugging, weaker static typing, harder AccessKit/state fidelity, duplicated UI abstractions. | **Rejected for MVP.** |
+| **3. GPUI with Lua-driven UI declaration layer** | Dynamic UI layouts without recompiling Rust. | High marshaling cost, brittle debugging, weaker static typing, harder AccessKit/state fidelity, duplicated UI abstractions. | **Rejected for initial prototype / MVP** (not prohibited forever; revisitable if post-MVP needs justify it). |
 
 ## 5. Goose Integration (`aaif-goose/goose`)
 
@@ -127,14 +127,36 @@ Evaluation of Pond's candidate technologies against primary documentation and lo
 ## 9. Sources and Fact vs. Assumption Boundary
 
 ### Primary Sources Inspected
-- **GPUI:** `zed-industries/gpui` (`README.md`, `crates/gpui_platform/README.md`, `docs/src/quick-start.md`, `docs/src/app/accessibility.md`, `crates/gpui/src/window/a11y.rs`), crates.io metadata.
-- **mlua:** `mlua-rs/mlua` (`README.md`, `src/chunk.rs`, memory/hook/sandbox/interrupt API docs).
-- **Goose:** `aaif-goose/goose` (`CUSTOM_DISTROS.md`, `documentation/docs/oi-kit/acp/index.md`, `crates/goose/src/acp/server.rs`, `documentation/docs/guides/running-tasks.md`, `documentation/docs/guides/goose-cli-commands.md`, `documentation/docs/guides/config-files.md`, `documentation/docs/troubleshooting/known-issues.md`).
-- **Docker:** `docs.docker.com` (Rootless mode, runtime resource flags, networking, bind mounts on WSL 2, Desktop licensing).
-- **MCP:** `modelcontextprotocol.io/specification/2026-07-28` (architecture, transports, tools, security principles).
-- **Local environment check:** `rustc 1.99.1`, `cargo 1.99.1`, `Docker 29.10.2`, `goose` absent.
 
-### Still Unvalidated (Assumptions / Unknowns)
+All URLs below were verified HTTP `200` on `2026-12-31`. Claims above reflect **documentation-supported capabilities** from these sources, not experimentally executed builds or runtime tests.
+
+- **GPUI (`zed-industries/gpui`, `main` branch, pre-1.0):**
+  - [Repository overview](https://github.com/zed-industries/gpui)
+  - [Platform features (`gpui_platform`)](https://github.com/zed-industries/gpui/blob/main/crates/gpui_platform/README.md)
+  - [Accessibility (`AccessKit`)](https://github.com/zed-industries/gpui/blob/main/docs/src/app/accessibility.md)
+- **mlua (`mlua-rs/mlua`, `main` branch):**
+  - [Repository & feature flags](https://github.com/mlua-rs/mlua)
+  - [Chunk environment & `ChunkMode::Text`](https://github.com/mlua-rs/mlua/blob/main/src/chunk.rs)
+- **Goose (`aaif-goose/goose`, `main` branch):**
+  - [Custom integrations & ACP](https://github.com/aaif-goose/goose/blob/main/CUSTOM_DISTROS.md)
+  - [ACP protocol guide](https://github.com/aaif-goose/goose/blob/main/documentation/docs/oi-kit/acp/index.md)
+  - [Configuration & secrets](https://github.com/aaif-goose/goose/blob/main/documentation/docs/guides/config-files.md)
+- **Docker (`docs.docker.com`):**
+  - [Rootless mode](https://docs.docker.com/engine/security/rootless/)
+  - [Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/)
+  - [Docker Desktop WSL 2 backend](https://docs.docker.com/desktop/features/wsl/)
+- **MCP (specification revision `2026-07-28`):**
+  - [Specification & security principles](https://modelcontextprotocol.io/specification/2026-07-28)
+  - [Architecture](https://modelcontextprotocol.io/specification/2026-07-28/architecture)
+  - [Tools security considerations](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+
+### Experimentally Verified vs. Still Unvalidated
+
+**Experimentally verified (local Linux host checks only):**
+- `rustc 1.99.1`, `cargo 1.99.1`, and `Docker 29.10.2` are present locally; `goose` is not installed.
+- No GPUI, `mlua`, `goose acp`, Docker sandbox container, or MCP runtime code has been compiled or executed yet.
+
+**Still unvalidated (assumptions / open unknowns):**
 - Actual GPUI compilation time, binary size, and Wayland/X11/DirectX rendering behavior on target hardware (Spike A).
 - Real-world `goose acp` version stability, streaming latency, cancellation timing, and Windows `stdio` behavior (Spike C).
 - Whether `goose` runs reliably with minimal/no keyring inside Pond on headless Linux environments.

@@ -49,7 +49,7 @@ flowchart TD
 
 ## 2. Engine-Independent Adapter Boundary
 
-Pond Core interacts with any agent engine through one small conceptual contract (no Goose types cross this boundary):
+Pond Core interacts with any agent engine through one small **proposed** conceptual contract (no Goose types cross this boundary; mappings below are grounded in documented ACP behavior and remain pending experimental verification in Spike C):
 
 - **Commands (Core → Adapter):**
   - `probe_availability()` → reports available/missing/misconfigured + version string if found.
@@ -93,7 +93,7 @@ For `GooseAcpAdapter`, these map directly to documented ACP methods (`initialize
 - **Context:** Lua is a candidate for configuration or UI scripting, introducing runtime complexity and security considerations.
 - **Options:** (1) Rust-only + declarative config; (2) Lua for narrow config/behavior hooks; (3) Lua-driven UI declaration layer.
 - **Evidence:** `mlua` provides mature bindings, memory limits, `_ENV` restriction, and interrupt hooks, but cannot guarantee host safety if unsafe callbacks are exposed and adds typing/debugging overhead to UI trees.
-- **Decision:** Reject Lua-driven UI declarations for MVP. Keep the minimal prototype Rust-only with declarative config. Validate Option 2 only via isolated Spike B after core UI and engine spikes succeed.
+- **Decision:** Reject Lua-driven UI declarations for the initial prototype / MVP (not prohibited forever). Keep the minimal prototype Rust-only with declarative config. Validate Option 2 only via isolated Spike B after core UI and engine spikes succeed.
 - **Consequences:** Faster, safer prototype with fewer dependencies; dynamic user scripting waits until a concrete use case requires it.
 - **Reversal conditions:** Clear user workflow requiring programmable runtime hooks that declarative TOML/JSON cannot express.
 

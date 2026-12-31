@@ -32,7 +32,7 @@ Spike A validates the core native-desktop bet first; Spikes C and D validate exe
 
 ### Spike A — Native Window (`GPUI`)
 
-- **Hypothesis:** A minimal `gpui` + `gpui_platform` binary compiles and opens a responsive, keyboard-navigable native window on Linux (Wayland/X11 + Vulkan) and Windows (MSVC + DirectX 11) with acceptable developer ergonomics.
+- **Hypothesis:** A minimal `gpui` + `gpui_platform` binary compiles and opens a responsive, keyboard-navigable native window on Linux (Wayland/X11 + Vulkan) and Windows (MSVC + DirectX 11) with acceptable developer ergonomics. **Independently executable before Goose, Docker, or Lua integration.**
 - **Minimal scope:** One window, two-panel layout (navigation sidebar + content view), local navigation state (`Entity<T>`), one keyboard-focusable action button with AccessKit role/label, and a background timer/channel updating visible status text without blocking input.
 - **Dependencies:** Rust stable, `gpui`, `gpui_platform` (`wayland`, `x11` on Linux); OS graphics/windowing prerequisites listed in [technical-validation.md](technical-validation.md).
 - **Success criteria:**
@@ -44,6 +44,8 @@ Spike A validates the core native-desktop bet first; Spikes C and D validate exe
   - UI freezes during background channel updates or unusable keyboard focus handling.
   - Breaking API friction prevents building the two-panel layout within a short bounded spike.
 - **Evidence to collect:** Exact crate versions, required system packages/patches, clean and incremental build times, release binary size, idle/active RAM snapshot, Wayland/X11/Windows launch screenshots or logs, accessibility check notes.
+- **Cross-platform considerations:** Primary targets are Linux (Wayland/X11 feature flags, Vulkan ICD availability) and Windows (MSVC toolchain, VS Build Tools 2022, CMake, DirectX 11/DirectWrite); macOS remains deferred.
+- **Stop condition:** Stop once all success criteria and evidence are recorded, or immediately if a failure criterion triggers or platform workaround churn exceeds a bounded spike effort; do not expand into production views.
 - **Cleanup requirements:** Delete or archive the spike branch/worktree after recording results; leave `main` untouched.
 
 ---
@@ -62,6 +64,8 @@ Spike A validates the core native-desktop bet first; Spikes C and D validate exe
   - Inability to reliably interrupt runaway scripts or enforce memory caps.
   - Ergonomic/maintenance cost clearly outweighs benefits over declarative TOML/JSON config.
 - **Evidence to collect:** Feature flags used, compile/binary overhead delta, error output for all 4 failure cases, and a clear go/defer recommendation for ADR-02.
+- **Cross-platform considerations:** Verify C-compiler / `vendored` Lua or Luau build behavior on Linux and Windows (MSVC); macOS remains deferred.
+- **Stop condition:** Stop once all 4 failure cases and valid-script update are recorded, or immediately if toolchain/sandboxing failures trigger; do not wire Lua into production UI.
 - **Cleanup requirements:** Discard spike branch/worktree after capturing results; do not leave `mlua` in `main` unless Option 2 is formally approved.
 
 ---
@@ -79,6 +83,8 @@ Spike A validates the core native-desktop bet first; Spikes C and D validate exe
   - Undocumented protocol mismatches, unrecoverable `stdio` deadlocks, or orphaned child processes on cancel/exit.
   - Keyring failures block headless execution even with env-var configuration.
 - **Evidence to collect:** Exact `goose --version`, captured sanitized JSON-RPC transcript (`initialize`, `session/new`, `session/update`, `requestPermission`, `cancel`), orphan-process check (`ps`/Task Manager), Windows `stdio` notes if tested.
+- **Cross-platform considerations:** Verify `stdio` pipe buffering, EOF/termination semantics, and keyring vs. env-var secret behavior on Linux first and Windows second; macOS remains deferred.
+- **Stop condition:** Stop once streaming, permission denial, cancellation, and clean exit are verified (or a failure criterion triggers); do not build UI chat views inside this spike.
 - **Cleanup requirements:** Terminate test processes, remove temporary test session/config files, never commit API keys or personal logs, and dispose of spike branch/worktree.
 
 ---
@@ -96,4 +102,6 @@ Spike A validates the core native-desktop bet first; Spikes C and D validate exe
   - Unrecoverable container/file-ownership locks on Linux host or WSL 2 bind mounts.
   - Unclear error handling or crashes when Docker daemon is stopped or missing.
 - **Evidence to collect:** Docker version, Rootless vs. rootful notes, exact flags tested, UID/GID ownership result on created files, orphan-container check (`docker ps -a`), unavailable-state output.
+- **Cross-platform considerations:** Linux covers native Docker Engine and Rootless UID/GID bind-mount behavior; Windows covers Docker Desktop over WSL 2 (no Rootless mode, avoid `/mnt/c` bind mounts); macOS remains deferred.
+- **Stop condition:** Stop once both available and unavailable lifecycle flows are recorded (or a failure criterion triggers); do not add image management or container UI.
 - **Cleanup requirements:** Remove test containers and temp directories created by the spike; keep no lingering images/volumes beyond what existed prior; remove spike branch/worktree.

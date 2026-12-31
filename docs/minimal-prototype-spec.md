@@ -41,7 +41,7 @@ These remain deferred beyond the minimal prototype (longer-term vision stays pre
 
 ## 4. Required UX & Error States
 
-Aligned with [engineering-rules.md](engineering-rules.md) (keyboard-first navigation, visible focus rings, contrast, honest errors):
+Aligned with [engineering-rules.md](engineering-rules.md) (keyboard-first navigation, visible focus rings, contrast, honest errors). Live engine cancellation and interactive `Approve`/`Deny` permission handling are **proposed prototype requirements pending Spike C experimental verification**; deterministic offline versions run in `MockEngineAdapter`.
 
 | State | Expected Behavior |
 | --- | --- |
