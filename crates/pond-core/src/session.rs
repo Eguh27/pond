@@ -47,33 +47,31 @@ impl Session {
         }
     }
 
-    /// Initializes a fresh `Idle` session continuing sequence numbers after reloaded history.
+    /// Initializes a fresh `Idle` session continuing contiguous 1-based sequence numbers
+    /// after reloaded history.
     pub fn from_reloaded(
         id: SessionId,
         records: &[TranscriptRecord],
     ) -> Result<Self, SessionError> {
-        let mut last_seq = 0u64;
+        let mut expected = 1u64;
         for record in records {
-            if record.session_id != id {
+            if record.session_id() != &id {
                 return Err(SessionError::SessionMismatch);
             }
-            if record.sequence <= last_seq {
-                return Err(SessionError::NonMonotonicSequence {
-                    expected_min: last_seq + 1,
-                    found: record.sequence,
+            if record.sequence() != expected {
+                return Err(SessionError::InvalidSequence {
+                    expected,
+                    found: record.sequence(),
                 });
             }
-            last_seq = record.sequence;
+            expected = record
+                .sequence()
+                .checked_add(1)
+                .ok_or(SessionError::SequenceOverflow)?;
         }
 
         let mut session = Self::new(id);
-        session.next_sequence =
-            last_seq
-                .checked_add(1)
-                .ok_or(SessionError::NonMonotonicSequence {
-                    expected_min: 1,
-                    found: last_seq,
-                })?;
+        session.next_sequence = expected;
         Ok(session)
     }
 
@@ -127,10 +125,18 @@ impl Session {
             }
             (SessionPhase::Ready, SessionEventKind::SubmitPrompt { text }) => {
                 validate_non_empty_bounded("prompt", &text, MAX_PROMPT_BYTES)?;
-                let seq = self.take_sequence()?;
+                let seq = self.next_sequence;
+                let record =
+                    TranscriptRecord::user_message(self.id.clone(), seq, text).map_err(|_| {
+                        SessionError::PayloadLimitExceeded {
+                            field: "prompt",
+                            limit_bytes: MAX_PROMPT_BYTES,
+                        }
+                    })?;
+                let next = seq.checked_add(1).ok_or(SessionError::SequenceOverflow)?;
+                self.next_sequence = next;
                 self.clear_turn_buffers();
                 self.phase = SessionPhase::Streaming;
-                let record = TranscriptRecord::user_message(self.id.clone(), seq, text);
                 Ok(self.outcome(Some(record)))
             }
             (SessionPhase::Streaming, SessionEventKind::TextChunk { delta }) => {
@@ -193,13 +199,16 @@ impl Session {
             }
             (SessionPhase::Streaming, SessionEventKind::Completed) => {
                 let record = if !self.streaming_text.is_empty() {
-                    let seq = self.take_sequence()?;
+                    let seq = self.next_sequence;
                     let text = std::mem::take(&mut self.streaming_text);
-                    Some(TranscriptRecord::assistant_message(
-                        self.id.clone(),
-                        seq,
-                        text,
-                    ))
+                    let rec = TranscriptRecord::assistant_message(self.id.clone(), seq, text)
+                        .map_err(|_| SessionError::PayloadLimitExceeded {
+                            field: "assistant_text",
+                            limit_bytes: MAX_ASSISTANT_TEXT_BYTES,
+                        })?;
+                    let next = seq.checked_add(1).ok_or(SessionError::SequenceOverflow)?;
+                    self.next_sequence = next;
+                    Some(rec)
                 } else {
                     None
                 };
@@ -258,18 +267,6 @@ impl Session {
             phase: self.phase,
             persist_record,
         }
-    }
-
-    fn take_sequence(&mut self) -> Result<u64, SessionError> {
-        let current = self.next_sequence;
-        let next = current
-            .checked_add(1)
-            .ok_or(SessionError::NonMonotonicSequence {
-                expected_min: 1,
-                found: current,
-            })?;
-        self.next_sequence = next;
-        Ok(current)
     }
 
     fn clear_turn_buffers(&mut self) {
@@ -369,9 +366,9 @@ mod tests {
             .unwrap();
         assert_eq!(submit.phase, SessionPhase::Streaming);
         let user_rec = submit.persist_record.unwrap();
-        assert_eq!(user_rec.kind, TranscriptEntryKind::UserMessage);
-        assert_eq!(user_rec.sequence, 1);
-        assert_eq!(user_rec.text, "Hello Pond");
+        assert_eq!(user_rec.kind(), TranscriptEntryKind::UserMessage);
+        assert_eq!(user_rec.sequence(), 1);
+        assert_eq!(user_rec.text(), "Hello Pond");
 
         assert!(
             s.apply(ev(
@@ -459,9 +456,9 @@ mod tests {
         let done = s.apply(ev(&id, SessionEventKind::Completed)).unwrap();
         assert_eq!(done.phase, SessionPhase::Ready);
         let assistant_rec = done.persist_record.unwrap();
-        assert_eq!(assistant_rec.kind, TranscriptEntryKind::AssistantMessage);
-        assert_eq!(assistant_rec.sequence, 2);
-        assert_eq!(assistant_rec.text, "Hi there.");
+        assert_eq!(assistant_rec.kind(), TranscriptEntryKind::AssistantMessage);
+        assert_eq!(assistant_rec.sequence(), 2);
+        assert_eq!(assistant_rec.text(), "Hi there.");
         assert!(s.streaming_text().is_empty());
         assert!(s.streaming_thoughts().is_empty());
         assert!(s.recent_tools().is_empty());
@@ -717,8 +714,8 @@ mod tests {
         let id = SessionId::new("sess-reload").unwrap();
         let other = SessionId::new("sess-other").unwrap();
         let records = vec![
-            TranscriptRecord::user_message(id.clone(), 1, "first"),
-            TranscriptRecord::assistant_message(id.clone(), 2, "second"),
+            TranscriptRecord::user_message(id.clone(), 1, "first").unwrap(),
+            TranscriptRecord::assistant_message(id.clone(), 2, "second").unwrap(),
         ];
 
         let mut s = Session::from_reloaded(id.clone(), &records).unwrap();
@@ -734,24 +731,95 @@ mod tests {
                 },
             ))
             .unwrap();
-        assert_eq!(next.persist_record.unwrap().sequence, 3);
+        assert_eq!(next.persist_record.unwrap().sequence(), 3);
 
-        let wrong = vec![TranscriptRecord::user_message(other, 1, "bad")];
+        let wrong = vec![TranscriptRecord::user_message(other, 1, "bad").unwrap()];
         assert_eq!(
             Session::from_reloaded(id.clone(), &wrong),
             Err(SessionError::SessionMismatch)
         );
 
         let dup_seq = vec![
-            TranscriptRecord::user_message(id.clone(), 2, "a"),
-            TranscriptRecord::assistant_message(id.clone(), 2, "b"),
+            TranscriptRecord::user_message(id.clone(), 1, "a").unwrap(),
+            TranscriptRecord::assistant_message(id.clone(), 1, "b").unwrap(),
         ];
         assert_eq!(
-            Session::from_reloaded(id, &dup_seq),
-            Err(SessionError::NonMonotonicSequence {
-                expected_min: 3,
-                found: 2,
+            Session::from_reloaded(id.clone(), &dup_seq),
+            Err(SessionError::InvalidSequence {
+                expected: 2,
+                found: 1,
             })
         );
+
+        let gap_seq = vec![
+            TranscriptRecord::user_message(id.clone(), 1, "a").unwrap(),
+            TranscriptRecord::assistant_message(id.clone(), 3, "b").unwrap(),
+        ];
+        assert_eq!(
+            Session::from_reloaded(id.clone(), &gap_seq),
+            Err(SessionError::InvalidSequence {
+                expected: 2,
+                found: 3,
+            })
+        );
+
+        let overflow = vec![TranscriptRecord::user_message(id.clone(), u64::MAX, "end").unwrap()];
+        assert_eq!(
+            Session::from_reloaded(id.clone(), &overflow),
+            Err(SessionError::InvalidSequence {
+                expected: 1,
+                found: u64::MAX,
+            })
+        );
+    }
+
+    #[test]
+    fn empty_completed_and_failed_turn_emit_no_record() {
+        let id = SessionId::new("sess-empty-done").unwrap();
+        let mut s = Session::new(id.clone());
+        start_ready(&mut s);
+
+        let submit = s
+            .apply(ev(
+                &id,
+                SessionEventKind::SubmitPrompt {
+                    text: "ask".to_string(),
+                },
+            ))
+            .unwrap();
+        assert_eq!(submit.persist_record.unwrap().sequence(), 1);
+        assert_eq!(s.next_sequence(), 2);
+
+        let empty_done = s.apply(ev(&id, SessionEventKind::Completed)).unwrap();
+        assert_eq!(empty_done.phase, SessionPhase::Ready);
+        assert!(empty_done.persist_record.is_none());
+        assert_eq!(s.next_sequence(), 2);
+
+        s.apply(ev(
+            &id,
+            SessionEventKind::SubmitPrompt {
+                text: "ask 2".to_string(),
+            },
+        ))
+        .unwrap();
+        s.apply(ev(
+            &id,
+            SessionEventKind::TextChunk {
+                delta: "partial".to_string(),
+            },
+        ))
+        .unwrap();
+        let fail = s
+            .apply(ev(
+                &id,
+                SessionEventKind::Failed(SessionFailure {
+                    message: "engine crashed".to_string(),
+                }),
+            ))
+            .unwrap();
+        assert_eq!(fail.phase, SessionPhase::Error);
+        assert!(fail.persist_record.is_none());
+        assert!(s.streaming_text().is_empty());
+        assert_eq!(s.next_sequence(), 3);
     }
 }

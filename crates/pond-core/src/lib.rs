@@ -21,7 +21,7 @@ pub use session_event::{
 pub use state::{AgentStatus, AppState, ExecutionContext, ExecutionMode};
 pub use transcript::{
     MAX_RECORD_BYTES, MAX_TRANSCRIPT_BYTES, TRANSCRIPT_SCHEMA_VERSION, TranscriptEntryKind,
-    TranscriptError, TranscriptRecord,
+    TranscriptError, TranscriptRecord, next_expected_sequence,
 };
 pub use transcript_store::{
     CorruptTailWarning, TranscriptLoadOutcome, append_record, load_transcript,

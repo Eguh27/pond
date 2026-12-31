@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
 use crate::session_event::{MAX_ASSISTANT_TEXT_BYTES, SessionId};
 
@@ -35,40 +37,81 @@ impl TranscriptEntryKind {
 
 /// Versioned durable transcript record serialized as one JSONL line.
 ///
-/// Enforces a non-secret schema and rejects unknown fields; this is not a
-/// general-purpose secret scanner for arbitrary user message text.
+/// Fields are private so callers cannot construct invalid schema versions,
+/// zero sequences, or empty/oversized message records directly.
+/// Enforces a non-secret schema and rejects unknown/duplicate fields; this is
+/// not a general-purpose secret scanner for arbitrary user or assistant text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TranscriptRecord {
-    pub schema_version: u32,
-    pub session_id: SessionId,
-    pub sequence: u64,
-    pub kind: TranscriptEntryKind,
-    pub text: String,
+    schema_version: u32,
+    session_id: SessionId,
+    sequence: u64,
+    kind: TranscriptEntryKind,
+    text: String,
 }
 
 impl TranscriptRecord {
-    pub fn user_message(session_id: SessionId, sequence: u64, text: impl Into<String>) -> Self {
-        Self {
-            schema_version: TRANSCRIPT_SCHEMA_VERSION,
+    pub fn user_message(
+        session_id: SessionId,
+        sequence: u64,
+        text: impl Into<String>,
+    ) -> Result<Self, TranscriptError> {
+        Self::build(
             session_id,
             sequence,
-            kind: TranscriptEntryKind::UserMessage,
-            text: text.into(),
-        }
+            TranscriptEntryKind::UserMessage,
+            text.into(),
+        )
     }
 
     pub fn assistant_message(
         session_id: SessionId,
         sequence: u64,
         text: impl Into<String>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, TranscriptError> {
+        Self::build(
+            session_id,
+            sequence,
+            TranscriptEntryKind::AssistantMessage,
+            text.into(),
+        )
+    }
+
+    fn build(
+        session_id: SessionId,
+        sequence: u64,
+        kind: TranscriptEntryKind,
+        text: String,
+    ) -> Result<Self, TranscriptError> {
+        let record = Self {
             schema_version: TRANSCRIPT_SCHEMA_VERSION,
             session_id,
             sequence,
-            kind: TranscriptEntryKind::AssistantMessage,
-            text: text.into(),
-        }
+            kind,
+            text,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    pub fn kind(&self) -> TranscriptEntryKind {
+        self.kind
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     pub fn validate(&self) -> Result<(), TranscriptError> {
@@ -80,10 +123,10 @@ impl TranscriptRecord {
             });
         }
         if self.sequence == 0 {
-            return Err(TranscriptError::InvalidSchema {
-                line_number: 0,
-                field: "sequence",
-                reason: "must be >= 1",
+            return Err(TranscriptError::InvalidSequence {
+                line_number: None,
+                expected: 1,
+                found: 0,
             });
         }
         if self.text.is_empty() {
@@ -103,6 +146,10 @@ impl TranscriptRecord {
     }
 
     /// Parses and strictly validates one JSONL record without echoing raw JSON or values.
+    ///
+    /// Uses a strict duplicate-rejecting deserializer so duplicate keys cannot use
+    /// first-wins or last-wins semantics. Non-object valid JSON values are hard schema
+    /// errors rather than recoverable syntax corruption.
     pub fn from_json_line(line: &str, line_number: usize) -> Result<Self, TranscriptError> {
         if line.len() > MAX_RECORD_BYTES {
             return Err(TranscriptError::RecordTooLarge {
@@ -111,13 +158,34 @@ impl TranscriptRecord {
             });
         }
 
-        let value: serde_json::Value =
-            serde_json::from_str(line).map_err(|err| TranscriptError::MalformedJson {
+        let mut deserializer = serde_json::Deserializer::from_str(line);
+        let parsed = match StrictJson::deserialize(&mut deserializer) {
+            Ok(value) => value,
+            Err(err) => {
+                if let Some(dup_field) = err.to_string().strip_prefix(DUP_KEY_MARKER) {
+                    let field = dup_field
+                        .split(" at line")
+                        .next()
+                        .unwrap_or("unknown")
+                        .to_string();
+                    return Err(TranscriptError::DuplicateField { line_number, field });
+                }
+                return Err(TranscriptError::MalformedJson {
+                    line_number,
+                    reason: classify_json_error(err.classify()),
+                });
+            }
+        };
+
+        // Reject trailing tokens after the JSON value.
+        deserializer
+            .end()
+            .map_err(|err| TranscriptError::MalformedJson {
                 line_number,
                 reason: classify_json_error(err.classify()),
             })?;
 
-        let Some(object) = value.as_object() else {
+        let StrictJson::Object(object) = parsed else {
             return Err(TranscriptError::InvalidSchema {
                 line_number,
                 field: "record",
@@ -125,19 +193,19 @@ impl TranscriptRecord {
             });
         };
 
-        let schema_version = parse_schema_version(object, line_number)?;
+        let schema_version = parse_schema_version(&object, line_number)?;
 
-        if let Some(unknown) = find_unknown_field(object) {
+        if let Some(unknown) = find_unknown_field(&object) {
             return Err(TranscriptError::UnknownField {
                 line_number,
                 field: unknown,
             });
         }
 
-        let session_id = parse_session_id(object, line_number)?;
-        let sequence = parse_sequence(object, line_number)?;
-        let kind = parse_kind(object, line_number)?;
-        let text = parse_text(object, line_number)?;
+        let session_id = parse_session_id(&object, line_number)?;
+        let sequence = parse_sequence(&object, line_number)?;
+        let kind = parse_kind(&object, line_number)?;
+        let text = parse_text(&object, line_number)?;
 
         let record = Self {
             schema_version,
@@ -154,8 +222,8 @@ impl TranscriptRecord {
 
     pub fn to_json_line(&self) -> Result<String, TranscriptError> {
         self.validate()?;
-        let line = serde_json::to_string(self).map_err(|err| TranscriptError::SerializeFailed {
-            message: err.to_string(),
+        let line = serde_json::to_string(self).map_err(|_| TranscriptError::SerializeFailed {
+            reason: "JSON serialization failed",
         })?;
         if line.len() > MAX_RECORD_BYTES {
             return Err(TranscriptError::RecordTooLarge {
@@ -165,10 +233,104 @@ impl TranscriptRecord {
         }
         if line.contains('\n') || line.contains('\r') {
             return Err(TranscriptError::SerializeFailed {
-                message: "serialized record contained unescaped newline".to_string(),
+                reason: "serialized record contained unescaped newline",
             });
         }
         Ok(line)
+    }
+}
+
+/// Computes the next contiguous 1-based sequence number from a validated record slice.
+pub fn next_expected_sequence(records: &[TranscriptRecord]) -> Result<u64, TranscriptError> {
+    let mut expected = 1u64;
+    for (idx, record) in records.iter().enumerate() {
+        let line_number = idx + 1;
+        if record.sequence != expected {
+            return Err(TranscriptError::InvalidSequence {
+                line_number: Some(line_number),
+                expected,
+                found: record.sequence,
+            });
+        }
+        expected = record
+            .sequence
+            .checked_add(1)
+            .ok_or(TranscriptError::SequenceOverflow)?;
+    }
+    Ok(expected)
+}
+
+const DUP_KEY_MARKER: &str = "__POND_DUP_KEY__:";
+
+enum StrictJson {
+    Null,
+    Bool,
+    UInt(u64),
+    Int,
+    Float,
+    String(String),
+    Array,
+    Object(BTreeMap<String, StrictJson>),
+}
+
+impl<'de> Deserialize<'de> for StrictJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StrictVisitor;
+
+        impl<'de> Visitor<'de> for StrictVisitor {
+            type Value = StrictJson;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a valid JSON value without duplicate object keys")
+            }
+
+            fn visit_bool<E: de::Error>(self, _v: bool) -> Result<Self::Value, E> {
+                Ok(StrictJson::Bool)
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(StrictJson::UInt(v))
+            }
+
+            fn visit_i64<E: de::Error>(self, _v: i64) -> Result<Self::Value, E> {
+                Ok(StrictJson::Int)
+            }
+
+            fn visit_f64<E: de::Error>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(StrictJson::Float)
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StrictJson::String(v.to_string()))
+            }
+
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrictJson::String(v))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StrictJson::Null)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<StrictJson>()?.is_some() {}
+                Ok(StrictJson::Array)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut entries = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if entries.contains_key(&key) {
+                        return Err(de::Error::custom(format!("{DUP_KEY_MARKER}{key}")));
+                    }
+                    let value = map.next_value()?;
+                    entries.insert(key, value);
+                }
+                Ok(StrictJson::Object(entries))
+            }
+        }
+
+        deserializer.deserialize_any(StrictVisitor)
     }
 }
 
@@ -195,6 +357,13 @@ fn with_line(err: TranscriptError, line_number: usize) -> TranscriptError {
             field,
             reason,
         },
+        TranscriptError::InvalidSequence {
+            expected, found, ..
+        } => TranscriptError::InvalidSequence {
+            line_number: Some(line_number),
+            expected,
+            found,
+        },
         TranscriptError::RecordTooLarge { limit_bytes, .. } => TranscriptError::RecordTooLarge {
             line_number: Some(line_number),
             limit_bytes,
@@ -204,13 +373,13 @@ fn with_line(err: TranscriptError, line_number: usize) -> TranscriptError {
 }
 
 fn parse_schema_version(
-    object: &serde_json::Map<String, serde_json::Value>,
+    object: &BTreeMap<String, StrictJson>,
     line_number: usize,
 ) -> Result<u32, TranscriptError> {
     let value = object
         .get("schema_version")
         .ok_or(TranscriptError::MissingSchemaVersion { line_number })?;
-    let Some(num) = value.as_u64() else {
+    let StrictJson::UInt(num) = *value else {
         return Err(TranscriptError::InvalidSchema {
             line_number,
             field: "schema_version",
@@ -232,30 +401,26 @@ fn parse_schema_version(
     Ok(version)
 }
 
-fn find_unknown_field(object: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    for key in keys {
-        if !ALLOWED_KEYS.contains(&key) {
-            return Some(nested_field_path(key, &object[key]));
+fn find_unknown_field(object: &BTreeMap<String, StrictJson>) -> Option<String> {
+    for (key, value) in object {
+        if !ALLOWED_KEYS.contains(&key.as_str()) {
+            return Some(nested_field_path(key, value));
         }
     }
     None
 }
 
-fn nested_field_path(prefix: &str, value: &serde_json::Value) -> String {
-    if let Some(sub) = value.as_object() {
-        let mut keys: Vec<&str> = sub.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        if let Some(child_key) = keys.first() {
-            return nested_field_path(&format!("{prefix}.{child_key}"), &sub[*child_key]);
-        }
+fn nested_field_path(prefix: &str, value: &StrictJson) -> String {
+    if let StrictJson::Object(sub) = value
+        && let Some((child_key, child_value)) = sub.iter().next()
+    {
+        return nested_field_path(&format!("{prefix}.{child_key}"), child_value);
     }
     prefix.to_string()
 }
 
 fn parse_session_id(
-    object: &serde_json::Map<String, serde_json::Value>,
+    object: &BTreeMap<String, StrictJson>,
     line_number: usize,
 ) -> Result<SessionId, TranscriptError> {
     let value = object
@@ -265,11 +430,13 @@ fn parse_session_id(
             field: "session_id",
             reason: "missing required field",
         })?;
-    let raw = value.as_str().ok_or(TranscriptError::InvalidSchema {
-        line_number,
-        field: "session_id",
-        reason: "expected string",
-    })?;
+    let StrictJson::String(raw) = value else {
+        return Err(TranscriptError::InvalidSchema {
+            line_number,
+            field: "session_id",
+            reason: "expected string",
+        });
+    };
     SessionId::new(raw).map_err(|_| TranscriptError::InvalidSchema {
         line_number,
         field: "session_id",
@@ -278,7 +445,7 @@ fn parse_session_id(
 }
 
 fn parse_sequence(
-    object: &serde_json::Map<String, serde_json::Value>,
+    object: &BTreeMap<String, StrictJson>,
     line_number: usize,
 ) -> Result<u64, TranscriptError> {
     let value = object
@@ -288,23 +455,25 @@ fn parse_sequence(
             field: "sequence",
             reason: "missing required field",
         })?;
-    let seq = value.as_u64().ok_or(TranscriptError::InvalidSchema {
-        line_number,
-        field: "sequence",
-        reason: "expected unsigned integer",
-    })?;
-    if seq == 0 {
+    let StrictJson::UInt(seq) = *value else {
         return Err(TranscriptError::InvalidSchema {
             line_number,
             field: "sequence",
-            reason: "must be >= 1",
+            reason: "expected unsigned integer",
+        });
+    };
+    if seq == 0 {
+        return Err(TranscriptError::InvalidSequence {
+            line_number: Some(line_number),
+            expected: 1,
+            found: 0,
         });
     }
     Ok(seq)
 }
 
 fn parse_kind(
-    object: &serde_json::Map<String, serde_json::Value>,
+    object: &BTreeMap<String, StrictJson>,
     line_number: usize,
 ) -> Result<TranscriptEntryKind, TranscriptError> {
     let value = object.get("kind").ok_or(TranscriptError::InvalidSchema {
@@ -312,11 +481,13 @@ fn parse_kind(
         field: "kind",
         reason: "missing required field",
     })?;
-    let raw = value.as_str().ok_or(TranscriptError::InvalidSchema {
-        line_number,
-        field: "kind",
-        reason: "expected string",
-    })?;
+    let StrictJson::String(raw) = value else {
+        return Err(TranscriptError::InvalidSchema {
+            line_number,
+            field: "kind",
+            reason: "expected string",
+        });
+    };
     TranscriptEntryKind::parse_id(raw).ok_or(TranscriptError::InvalidSchema {
         line_number,
         field: "kind",
@@ -325,7 +496,7 @@ fn parse_kind(
 }
 
 fn parse_text(
-    object: &serde_json::Map<String, serde_json::Value>,
+    object: &BTreeMap<String, StrictJson>,
     line_number: usize,
 ) -> Result<String, TranscriptError> {
     let value = object.get("text").ok_or(TranscriptError::InvalidSchema {
@@ -333,15 +504,22 @@ fn parse_text(
         field: "text",
         reason: "missing required field",
     })?;
-    let raw = value.as_str().ok_or(TranscriptError::InvalidSchema {
-        line_number,
-        field: "text",
-        reason: "expected string",
-    })?;
-    Ok(raw.to_string())
+    let StrictJson::String(raw) = value else {
+        return Err(TranscriptError::InvalidSchema {
+            line_number,
+            field: "text",
+            reason: "expected string",
+        });
+    };
+    Ok(raw.clone())
 }
 
 /// Typed transcript parsing and persistence errors. Never echoes raw JSON lines or secrets.
+///
+/// Append error variants distinguish:
+/// - `OpenFailed`: definite pre-mutation rejection before any record bytes were written.
+/// - `AppendWriteFailed`: write/flush failure where the file may contain partial trailing bytes.
+/// - `SyncFailed`: bytes were written and flushed, but `sync_all()` failed so durability is uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptError {
     ReadFailed {
@@ -349,7 +527,17 @@ pub enum TranscriptError {
         kind: io::ErrorKind,
         message: String,
     },
-    WriteFailed {
+    OpenFailed {
+        path: PathBuf,
+        kind: io::ErrorKind,
+        message: String,
+    },
+    AppendWriteFailed {
+        path: PathBuf,
+        kind: io::ErrorKind,
+        message: String,
+    },
+    SyncFailed {
         path: PathBuf,
         kind: io::ErrorKind,
         message: String,
@@ -378,13 +566,19 @@ pub enum TranscriptError {
         line_number: usize,
         field: String,
     },
+    DuplicateField {
+        line_number: usize,
+        field: String,
+    },
     SessionMismatch {
         line_number: usize,
     },
-    NonMonotonicSequence {
-        line_number: usize,
-        sequence: u64,
+    InvalidSequence {
+        line_number: Option<usize>,
+        expected: u64,
+        found: u64,
     },
+    SequenceOverflow,
     RecordTooLarge {
         line_number: Option<usize>,
         limit_bytes: usize,
@@ -393,11 +587,15 @@ pub enum TranscriptError {
         path: PathBuf,
         limit_bytes: u64,
     },
-    IncompleteExistingTail {
+    MissingTrailingNewline {
         path: PathBuf,
     },
+    CorruptExistingTranscript {
+        path: PathBuf,
+        line_number: usize,
+    },
     SerializeFailed {
-        message: String,
+        reason: &'static str,
     },
 }
 
@@ -411,10 +609,24 @@ impl fmt::Display for TranscriptError {
                     path.display()
                 )
             }
-            TranscriptError::WriteFailed { path, message, .. } => {
+            TranscriptError::OpenFailed { path, message, .. } => {
                 write!(
                     f,
-                    "failed to write transcript at {}: {message}",
+                    "failed to open transcript for append at {}: {message}",
+                    path.display()
+                )
+            }
+            TranscriptError::AppendWriteFailed { path, message, .. } => {
+                write!(
+                    f,
+                    "failed while appending to transcript at {} (file may contain partial bytes): {message}",
+                    path.display()
+                )
+            }
+            TranscriptError::SyncFailed { path, message, .. } => {
+                write!(
+                    f,
+                    "failed to sync transcript at {} (bytes were written, durability uncertain): {message}",
                     path.display()
                 )
             }
@@ -456,20 +668,34 @@ impl fmt::Display for TranscriptError {
                     "unknown or disallowed transcript field `{field}` at line {line_number}"
                 )
             }
+            TranscriptError::DuplicateField { line_number, field } => {
+                write!(
+                    f,
+                    "duplicate transcript field `{field}` at line {line_number}"
+                )
+            }
             TranscriptError::SessionMismatch { line_number } => {
                 write!(
                     f,
                     "transcript record at line {line_number} does not match expected session id"
                 )
             }
-            TranscriptError::NonMonotonicSequence {
+            TranscriptError::InvalidSequence {
                 line_number,
-                sequence,
-            } => {
-                write!(
+                expected,
+                found,
+            } => match line_number {
+                Some(line) => write!(
                     f,
-                    "non-monotonic transcript sequence {sequence} at line {line_number}"
-                )
+                    "invalid transcript sequence at line {line}: expected {expected}, found {found}"
+                ),
+                None => write!(
+                    f,
+                    "invalid transcript sequence: expected {expected}, found {found}"
+                ),
+            },
+            TranscriptError::SequenceOverflow => {
+                write!(f, "transcript sequence overflowed u64::MAX")
             }
             TranscriptError::RecordTooLarge {
                 line_number,
@@ -488,15 +714,22 @@ impl fmt::Display for TranscriptError {
                     path.display()
                 )
             }
-            TranscriptError::IncompleteExistingTail { path } => {
+            TranscriptError::MissingTrailingNewline { path } => {
                 write!(
                     f,
-                    "cannot append to transcript at {}: existing file has an incomplete trailing line",
+                    "cannot append to transcript at {}: existing non-empty file does not end with a newline",
                     path.display()
                 )
             }
-            TranscriptError::SerializeFailed { message } => {
-                write!(f, "failed to serialize transcript record: {message}")
+            TranscriptError::CorruptExistingTranscript { path, line_number } => {
+                write!(
+                    f,
+                    "cannot append to transcript at {}: existing file has corrupt trailing line {line_number}",
+                    path.display()
+                )
+            }
+            TranscriptError::SerializeFailed { reason } => {
+                write!(f, "failed to serialize transcript record: {reason}")
             }
         }
     }
@@ -508,23 +741,23 @@ impl std::error::Error for TranscriptError {}
 mod tests {
     use super::*;
 
-    const SECRET_SENTINEL: &str = "sk-test-TRANSCRIPT-DO-NOT-LEAK-12345";
+    const SECRET_1: &str = "POND_SENTINEL_SECRET_123";
+    const SECRET_2: &str = "POND_SENTINEL_TOKEN_456";
 
     fn assert_no_secret_leak(err: &TranscriptError) {
         let display = err.to_string();
         let debug = format!("{err:?}");
-        assert!(
-            !display.contains(SECRET_SENTINEL),
-            "Display leaked: {display}"
-        );
-        assert!(!debug.contains(SECRET_SENTINEL), "Debug leaked: {debug}");
+        for sentinel in [SECRET_1, SECRET_2] {
+            assert!(!display.contains(sentinel), "Display leaked: {display}");
+            assert!(!debug.contains(sentinel), "Debug leaked: {debug}");
+        }
     }
 
     #[test]
     fn round_trips_user_and_assistant_records() {
         let sid = SessionId::new("sess-1").unwrap();
-        let user = TranscriptRecord::user_message(sid.clone(), 1, "Hello\nPond");
-        let assistant = TranscriptRecord::assistant_message(sid, 2, "Hello back.");
+        let user = TranscriptRecord::user_message(sid.clone(), 1, "Hello\nPond").unwrap();
+        let assistant = TranscriptRecord::assistant_message(sid, 2, "Hello back.").unwrap();
 
         let user_line = user.to_json_line().unwrap();
         assert!(!user_line.contains('\n'));
@@ -541,7 +774,28 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_versions_and_missing_fields() {
+    fn constructors_enforce_sequence_and_text_invariants() {
+        let sid = SessionId::new("sess-1").unwrap();
+        assert!(matches!(
+            TranscriptRecord::user_message(sid.clone(), 0, "hi"),
+            Err(TranscriptError::InvalidSequence {
+                expected: 1,
+                found: 0,
+                ..
+            })
+        ));
+        assert!(matches!(
+            TranscriptRecord::assistant_message(sid.clone(), 1, ""),
+            Err(TranscriptError::InvalidSchema { field: "text", .. })
+        ));
+        assert!(matches!(
+            TranscriptRecord::assistant_message(sid, 1, "x".repeat(MAX_ASSISTANT_TEXT_BYTES + 1)),
+            Err(TranscriptError::RecordTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_unsupported_versions_missing_fields_and_non_object_json() {
         let future = r#"{"schema_version":2,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi"}"#;
         assert_eq!(
             TranscriptRecord::from_json_line(future, 3),
@@ -564,8 +818,19 @@ mod tests {
             Err(TranscriptError::MissingSchemaVersion { line_number: 1 })
         );
 
+        for non_obj in ["[1,2,3]", "\"hello\"", "42", "true", "null"] {
+            assert_eq!(
+                TranscriptRecord::from_json_line(non_obj, 1),
+                Err(TranscriptError::InvalidSchema {
+                    line_number: 1,
+                    field: "record",
+                    reason: "expected JSON object"
+                })
+            );
+        }
+
         let bad_kind = format!(
-            r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"{SECRET_SENTINEL}","text":"hi"}}"#
+            r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"{SECRET_1}","text":"{SECRET_2}"}}"#
         );
         let err = TranscriptRecord::from_json_line(&bad_kind, 1).unwrap_err();
         assert!(matches!(
@@ -576,29 +841,75 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_json_keys_without_leaking_values() {
+        let cases = [
+            (
+                format!(
+                    r#"{{"schema_version":1,"schema_version":1,"session_id":"sess-1","sequence":1,"kind":"user_message","text":"{SECRET_1}"}}"#
+                ),
+                "schema_version",
+            ),
+            (
+                format!(
+                    r#"{{"schema_version":1,"session_id":"sess-1","session_id":"{SECRET_2}","sequence":1,"kind":"user_message","text":"hi"}}"#
+                ),
+                "session_id",
+            ),
+            (
+                r#"{"schema_version":1,"session_id":"sess-1","sequence":1,"sequence":2,"kind":"user_message","text":"hi"}"#
+                    .to_string(),
+                "sequence",
+            ),
+            (
+                r#"{"schema_version":1,"session_id":"sess-1","sequence":1,"kind":"user_message","kind":"assistant_message","text":"hi"}"#
+                    .to_string(),
+                "kind",
+            ),
+            (
+                format!(
+                    r#"{{"schema_version":1,"session_id":"sess-1","sequence":1,"kind":"user_message","text":"{SECRET_1}","text":"{SECRET_2}"}}"#
+                ),
+                "text",
+            ),
+        ];
+
+        for (raw, expected_field) in cases {
+            let err = TranscriptRecord::from_json_line(&raw, 2).unwrap_err();
+            assert_eq!(
+                err,
+                TranscriptError::DuplicateField {
+                    line_number: 2,
+                    field: expected_field.to_string(),
+                }
+            );
+            assert_no_secret_leak(&err);
+        }
+    }
+
+    #[test]
     fn rejects_unknown_and_nested_secret_fields_without_leaking_values() {
         let cases = [
             (
                 format!(
-                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","api_key":"{SECRET_SENTINEL}"}}"#
+                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","api_key":"{SECRET_1}"}}"#
                 ),
                 "api_key",
             ),
             (
                 format!(
-                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","provider":{{"api_key":"{SECRET_SENTINEL}"}}}}"#
+                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","provider":{{"api_key":"{SECRET_1}"}}}}"#
                 ),
                 "provider.api_key",
             ),
             (
                 format!(
-                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","mcp":{{"server":{{"token":"{SECRET_SENTINEL}"}}}}}}"#
+                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","mcp":{{"server":{{"token":"{SECRET_2}"}}}}}}"#
                 ),
                 "mcp.server.token",
             ),
             (
                 format!(
-                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","env":{{"OPENAI_API_KEY":"{SECRET_SENTINEL}"}}}}"#
+                    r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi","env":{{"OPENAI_API_KEY":"{SECRET_1}"}}}}"#
                 ),
                 "env.OPENAI_API_KEY",
             ),
@@ -618,9 +929,19 @@ mod tests {
     }
 
     #[test]
-    fn malformed_json_and_oversized_records_never_leak_content() {
+    fn rejects_trailing_tokens_malformed_json_and_oversized_records() {
+        let trailing = format!(
+            r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"user_message","text":"hi"}} {{"extra":"{SECRET_1}"}}"#
+        );
+        let err = TranscriptRecord::from_json_line(&trailing, 1).unwrap_err();
+        assert!(matches!(
+            err,
+            TranscriptError::MalformedJson { line_number: 1, .. }
+        ));
+        assert_no_secret_leak(&err);
+
         let truncated = format!(
-            r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"assistant_message","text":"{SECRET_SENTINEL}"#
+            r#"{{"schema_version":1,"session_id":"s1","sequence":1,"kind":"assistant_message","text":"{SECRET_2}"#
         );
         let err = TranscriptRecord::from_json_line(&truncated, 2).unwrap_err();
         assert!(matches!(
@@ -629,12 +950,37 @@ mod tests {
         ));
         assert_no_secret_leak(&err);
 
+        let exact = "x".repeat(MAX_RECORD_BYTES);
+        assert!(matches!(
+            TranscriptRecord::from_json_line(&exact, 1),
+            Err(TranscriptError::MalformedJson { line_number: 1, .. })
+        ));
         let oversized = "x".repeat(MAX_RECORD_BYTES + 1);
         assert_eq!(
             TranscriptRecord::from_json_line(&oversized, 1),
             Err(TranscriptError::RecordTooLarge {
                 line_number: Some(1),
                 limit_bytes: MAX_RECORD_BYTES,
+            })
+        );
+    }
+
+    #[test]
+    fn next_expected_sequence_enforces_contiguous_one_based_and_overflow() {
+        let sid = SessionId::new("sess-seq").unwrap();
+        assert_eq!(next_expected_sequence(&[]).unwrap(), 1);
+
+        let r1 = TranscriptRecord::user_message(sid.clone(), 1, "a").unwrap();
+        let r2 = TranscriptRecord::assistant_message(sid.clone(), 2, "b").unwrap();
+        assert_eq!(next_expected_sequence(&[r1.clone(), r2]).unwrap(), 3);
+
+        let r3 = TranscriptRecord::assistant_message(sid, 3, "gap").unwrap();
+        assert_eq!(
+            next_expected_sequence(&[r1, r3]),
+            Err(TranscriptError::InvalidSequence {
+                line_number: Some(2),
+                expected: 2,
+                found: 3,
             })
         );
     }

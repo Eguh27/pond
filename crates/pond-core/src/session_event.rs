@@ -203,10 +203,11 @@ pub enum SessionError {
     ActivityLimitExceeded {
         limit: usize,
     },
-    NonMonotonicSequence {
-        expected_min: u64,
+    InvalidSequence {
+        expected: u64,
         found: u64,
     },
+    SequenceOverflow,
 }
 
 impl fmt::Display for SessionError {
@@ -243,14 +244,11 @@ impl fmt::Display for SessionError {
                     "runtime tool activity buffer exceeded limit of {limit} entries"
                 )
             }
-            SessionError::NonMonotonicSequence {
-                expected_min,
-                found,
-            } => {
-                write!(
-                    f,
-                    "transcript sequence must be >= {expected_min}, found {found}"
-                )
+            SessionError::InvalidSequence { expected, found } => {
+                write!(f, "transcript sequence must be {expected}, found {found}")
+            }
+            SessionError::SequenceOverflow => {
+                write!(f, "transcript sequence overflowed u64::MAX")
             }
         }
     }
