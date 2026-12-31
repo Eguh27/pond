@@ -63,7 +63,7 @@ pub fn page_heading(
         .flex()
         .flex_col()
         .gap(px(theme.space_1))
-        .pb(px(theme.space_4))
+        .pb(px(theme.space_3))
         .border_b_1()
         .border_color(theme.border_subtle)
         .child(
@@ -109,7 +109,6 @@ pub fn info_row(
                 .min_w_0()
                 .text_right()
                 .text_color(theme.text_primary)
-                .text_ellipsis()
                 .child(value),
         )
 }
@@ -122,7 +121,7 @@ pub fn primary_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let hover_bg = theme.accent_hover;
-    let focus_border = theme.border_focus;
+    let focus_border = theme.border_focus_on_accent;
 
     div()
         .id(id)
@@ -133,7 +132,7 @@ pub fn primary_button(
         .px(px(theme.space_4))
         .py(px(theme.space_2))
         .rounded(px(theme.radius_sm))
-        .border_1()
+        .border_2()
         .border_color(theme.accent_solid)
         .bg(theme.accent_solid)
         .hover(move |style| style.bg(hover_bg).border_color(hover_bg))

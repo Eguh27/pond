@@ -2,7 +2,7 @@ use gpui::{IntoElement, ParentElement, Styled, div, px};
 use pond_core::{AppState, Route};
 
 use crate::components::{info_row, page_heading, panel, panel_title};
-use crate::theme::{CONTENT_MAX_WIDTH, Theme};
+use crate::theme::{APP_ID, CONTENT_MAX_WIDTH, Theme};
 
 pub fn render_settings(state: &AppState, theme: &Theme) -> impl IntoElement {
     let execution = state.execution_mode();
@@ -34,7 +34,7 @@ pub fn render_settings(state: &AppState, theme: &Theme) -> impl IntoElement {
                 .child(panel_title("Application Information", theme))
                 .child(info_row("Application", "Pond", theme))
                 .child(info_row("Version", env!("CARGO_PKG_VERSION"), theme))
-                .child(info_row("Window identity", "dev.pond.app", theme))
+                .child(info_row("Window identity", APP_ID, theme))
                 .child(info_row(
                     "Execution model",
                     execution.isolation_note(),

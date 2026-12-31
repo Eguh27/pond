@@ -1,5 +1,6 @@
 use gpui::{Rgba, rgb};
 
+pub const APP_ID: &str = "dev.pond.app";
 pub const WINDOW_DEFAULT_WIDTH: f32 = 1040.0;
 pub const WINDOW_DEFAULT_HEIGHT: f32 = 680.0;
 pub const WINDOW_MIN_WIDTH: f32 = 720.0;
@@ -22,6 +23,8 @@ pub struct Theme {
     pub border_strong: Rgba,
     pub border_accent: Rgba,
     pub border_focus: Rgba,
+    pub border_focus_on_accent: Rgba,
+    pub transparent: Rgba,
 
     // Text inks (WCAG AA checked against dark graphite surfaces)
     pub text_primary: Rgba,
@@ -59,9 +62,11 @@ impl Theme {
             bg_input: rgb(0x141519),
 
             border_subtle: rgb(0x2a2d36),
-            border_strong: rgb(0x393d4a),
+            border_strong: rgb(0x5d6478),
             border_accent: rgb(0x594d96),
             border_focus: rgb(0x8b7cf6),
+            border_focus_on_accent: rgb(0xf6f5ff),
+            transparent: gpui::rgba(0x0000_0000),
 
             text_primary: rgb(0xeceef4),
             text_secondary: rgb(0xa6acba),
@@ -69,7 +74,7 @@ impl Theme {
             text_on_accent: rgb(0xf6f5ff),
 
             accent_solid: rgb(0x6d5ce0),
-            accent_hover: rgb(0x7c6ce8),
+            accent_hover: rgb(0x5d4cc9),
             accent_subtle: rgb(0x8b7cf6),
             status_inactive: rgb(0x717787),
 

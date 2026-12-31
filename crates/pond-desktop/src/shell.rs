@@ -33,7 +33,17 @@ impl PondShell {
             state: AppState::default(),
             theme: Theme::dark(),
             root_focus: cx.focus_handle(),
-            composer_focus: cx.focus_handle(),
+            composer_focus: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    pub fn navigate_to(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.active_route() != route {
+            self.state.navigate(route);
+            // Refocus root so keyboard shortcuts remain active after unmounting
+            // a focused control inside the previous view.
+            self.root_focus.focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -85,17 +95,17 @@ impl PondShell {
             let rail_color = if is_active {
                 theme.accent_subtle
             } else {
-                theme.bg_sidebar
+                theme.transparent
             };
             let bg = if is_active {
                 theme.bg_active_nav
             } else {
-                theme.bg_sidebar
+                theme.transparent
             };
             let border = if is_active {
                 theme.border_accent
             } else {
-                theme.bg_sidebar
+                theme.transparent
             };
             let text_color = if is_active {
                 theme.text_primary
@@ -132,9 +142,8 @@ impl PondShell {
                     .hover(move |style| style.bg(hover_bg))
                     .focus_visible(move |style| style.border_color(focus_border))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.navigate(route);
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.navigate_to(route, window, cx);
                     }))
                     .child(
                         div()
@@ -264,7 +273,9 @@ impl PondShell {
             Route::Settings => settings::render_settings(&self.state, &theme).into_any_element(),
         };
 
-        div()
+        let is_scrollable_page =
+            matches!(self.state.active_route(), Route::Overview | Route::Settings);
+        let mut container = div()
             .id("pond-main")
             .flex_1()
             .min_w_0()
@@ -272,9 +283,13 @@ impl PondShell {
             .role(Role::Main)
             .aria_label("Pond workspace")
             .p(px(theme.space_6))
-            .bg(theme.bg_canvas)
-            .overflow_hidden()
-            .child(body)
+            .bg(theme.bg_canvas);
+        if is_scrollable_page {
+            container = container.overflow_y_scroll();
+        } else {
+            container = container.overflow_hidden();
+        }
+        container.child(body)
     }
 }
 
@@ -298,17 +313,14 @@ impl Render for PondShell {
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| {
                 window.focus_prev(cx);
             }))
-            .on_action(cx.listener(|this, _: &GoOverview, _, cx| {
-                this.state.navigate(Route::Overview);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &GoOverview, window, cx| {
+                this.navigate_to(Route::Overview, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoConversation, _, cx| {
-                this.state.navigate(Route::Conversation);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &GoConversation, window, cx| {
+                this.navigate_to(Route::Conversation, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoSettings, _, cx| {
-                this.state.navigate(Route::Settings);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &GoSettings, window, cx| {
+                this.navigate_to(Route::Settings, window, cx);
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| {
                 cx.quit();

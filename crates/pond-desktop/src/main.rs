@@ -9,9 +9,10 @@ use gpui::{
 };
 use gpui_platform::application;
 use shell::{FocusNext, FocusPrev, GoConversation, GoOverview, GoSettings, PondShell, Quit};
-use theme::{WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
+use theme::{
+    APP_ID, WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
+};
 
-const APP_ID: &str = "dev.pond.app";
 const WINDOW_TITLE: &str = "Pond";
 
 fn main() {

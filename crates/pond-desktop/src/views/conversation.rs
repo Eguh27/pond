@@ -1,6 +1,6 @@
 use gpui::{
-    Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, StatefulInteractiveElement, Styled, Window, div, px,
+    Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use pond_core::{AppState, Route};
 
@@ -39,6 +39,7 @@ pub fn render_conversation(
 
     let mut footer_actions = div()
         .flex()
+        .flex_shrink_0()
         .flex_row()
         .items_center()
         .gap(px(theme.space_2));
@@ -49,8 +50,10 @@ pub fn render_conversation(
             "Clear",
             "Clear local draft",
             theme,
-            cx.listener(|this, _, _, cx| {
+            cx.listener(|this, _, window, cx| {
                 this.state.clear_draft();
+                // Restore focus to the composer before Clear unmounts.
+                this.composer_focus.focus(window, cx);
                 cx.notify();
             }),
         ));
@@ -135,6 +138,8 @@ pub fn render_conversation(
                         .aria_label("Local message draft")
                         .w_full()
                         .min_h(px(48.0))
+                        .max_h(px(128.0))
+                        .overflow_y_scroll()
                         .p(px(theme.space_3))
                         .rounded(px(theme.radius_sm))
                         .border_1()
@@ -147,10 +152,13 @@ pub fn render_conversation(
                         } else {
                             theme.text_muted
                         })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.composer_focus.focus(window, cx);
-                            cx.notify();
-                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.composer_focus.focus(window, cx);
+                                cx.notify();
+                            }),
+                        )
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                             this.handle_composer_key(event, window, cx);
                         }))
@@ -170,6 +178,8 @@ pub fn render_conversation(
                         .gap(px(theme.space_3))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_xs()
                                 .text_color(status_color)
                                 .child(status_text),

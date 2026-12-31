@@ -18,7 +18,7 @@ pub fn render_overview(
         .max_w(px(CONTENT_MAX_WIDTH))
         .flex()
         .flex_col()
-        .gap(px(theme.space_6))
+        .gap(px(theme.space_4))
         .child(page_heading(
             "Welcome to Pond",
             "Native workspace foundation running in your host environment.",
@@ -73,9 +73,8 @@ pub fn render_overview(
                             "Open conversation",
                             "Open conversation workspace",
                             theme,
-                            cx.listener(|this, _, _, cx| {
-                                this.state.navigate(Route::Conversation);
-                                cx.notify();
+                            cx.listener(|this, _, window, cx| {
+                                this.navigate_to(Route::Conversation, window, cx);
                             }),
                         )),
                 ),
