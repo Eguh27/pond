@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::config::{ConfigError, ConfigSource, PondConfig};
 
+const MAX_TEMP_CREATE_ATTEMPTS: usize = 16;
+
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Result of reading configuration from an explicit path.
@@ -86,11 +88,19 @@ pub fn load_config(path: &Path) -> Result<ConfigLoadOutcome, ConfigError> {
 /// Validates and persists `PondConfig` to an explicit caller-supplied path.
 ///
 /// Validation and serialization happen before any filesystem writes. Parent
-/// directories are created only during an explicit save. Writes go to a sibling
-/// temporary file, call `sync_all`, and rename into place (removing the temporary
-/// file on failure). Note: POSIX `rename(2)` replaces an existing file atomically
-/// within the same directory; Windows replacement atomicity is platform-dependent
-/// and not guaranteed by `std::fs::rename` alone.
+/// directories are created only during an explicit save. Writes go to a uniquely
+/// created sibling temporary file (`create_new`), call `sync_all` on the temporary
+/// file to flush file contents, close it, and rename it into place (removing only
+/// the newly created temporary file on failure).
+///
+/// Guarantee distinctions:
+/// - File-content synchronization: `sync_all()` flushes the temporary file before rename.
+/// - Atomic visibility of replacement: on Linux/POSIX, same-directory `rename(2)`
+///   atomically replaces the destination directory entry. Windows replacement
+///   semantics for `std::fs::rename` are platform-dependent and untested; macOS is
+///   unverified/deferred.
+/// - Crash durability: parent-directory `fsync` is not performed, so full durability
+///   of the directory entry across sudden power loss is not claimed.
 pub fn save_config(path: &Path, config: &PondConfig) -> Result<ConfigSaveOutcome, ConfigError> {
     let rendered = config.to_toml_string()?;
 
@@ -124,12 +134,10 @@ pub fn save_config(path: &Path, config: &PondConfig) -> Result<ConfigSaveOutcome
 
     fs::create_dir_all(parent).map_err(|err| write_err(path, err.kind(), err.to_string()))?;
 
-    let temp_path = next_temp_path(parent);
+    let (temp_path, mut file) = create_unique_temp_file(parent)
+        .map_err(|err| write_err(path, err.kind(), err.to_string()))?;
+
     let write_result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
         file.write_all(rendered.as_bytes())?;
         file.sync_all()?;
         drop(file);
@@ -143,6 +151,25 @@ pub fn save_config(path: &Path, config: &PondConfig) -> Result<ConfigSaveOutcome
     }
 
     Ok(ConfigSaveOutcome::Written)
+}
+
+fn create_unique_temp_file(parent: &Path) -> io::Result<(PathBuf, fs::File)> {
+    for _ in 0..MAX_TEMP_CREATE_ATTEMPTS {
+        let temp_path = next_temp_path(parent);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((temp_path, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "exhausted attempts to allocate a unique temporary config file",
+    ))
 }
 
 fn next_temp_path(parent: &Path) -> PathBuf {

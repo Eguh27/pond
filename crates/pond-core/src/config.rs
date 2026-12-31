@@ -466,10 +466,12 @@ mod tests {
     fn rejects_unknown_and_secret_top_level_fields() {
         for key in [
             "api_key",
+            "token",
             "access_token",
             "refresh_token",
             "password",
             "authorization",
+            "credentials",
             "goose_api_key",
             "unknown_option",
         ] {
@@ -536,6 +538,58 @@ mod tests {
             assert!(
                 matches!(err, ConfigError::InvalidWorkspaceDir { .. }),
                 "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_dir_path_semantics_follow_host_platform() {
+        #[cfg(unix)]
+        {
+            let unicode = "/tmp/pond-日本語-é";
+            let trailing = "/tmp/pond-demo/";
+            let root = "/";
+            let long = format!("/tmp/{}", "a".repeat(512));
+
+            for path in [unicode, trailing, root, long.as_str()] {
+                let raw =
+                    format!("schema_version = 1\nengine = \"goose\"\nworkspace_dir = \"{path}\"\n");
+                let cfg = PondConfig::from_toml_str(&raw).unwrap();
+                assert_eq!(cfg.workspace_dir.as_deref(), Some(Path::new(path)));
+            }
+
+            // Windows-style absolute path is not a Unix-absolute local path and is not normalized.
+            let win_style = "schema_version = 1\nengine = \"goose\"\nworkspace_dir = \"C:\\\\Users\\\\demo\\\\pond\"\n";
+            assert!(matches!(
+                PondConfig::from_toml_str(win_style),
+                Err(ConfigError::InvalidWorkspaceDir { .. })
+            ));
+        }
+
+        for ctrl in [
+            "schema_version = 1\nengine = \"goose\"\nworkspace_dir = \"/tmp/bad\\tpath\"\n",
+            "schema_version = 1\nengine = \"goose\"\nworkspace_dir = \"/tmp/bad\\rpath\"\n",
+        ] {
+            assert!(matches!(
+                PondConfig::from_toml_str(ctrl),
+                Err(ConfigError::InvalidWorkspaceDir { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn missing_config_and_invalid_engine_never_silently_fallback() {
+        assert_eq!(PondConfig::default().engine, EngineMode::Goose);
+
+        let explicit_mock =
+            PondConfig::from_toml_str("schema_version = 1\nengine = \"mock\"\n").unwrap();
+        assert_eq!(explicit_mock.engine, EngineMode::Mock);
+
+        for bad in ["unknown", "Goose", "MOCK", ""] {
+            let raw = format!("schema_version = 1\nengine = \"{bad}\"\n");
+            assert_eq!(
+                PondConfig::from_toml_str(&raw),
+                Err(ConfigError::InvalidEngineMode)
             );
         }
     }
