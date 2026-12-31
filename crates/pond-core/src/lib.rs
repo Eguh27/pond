@@ -1,3 +1,4 @@
+mod adapter;
 mod config;
 mod config_store;
 mod route;
@@ -7,6 +8,10 @@ mod state;
 mod transcript;
 mod transcript_store;
 
+pub use adapter::{
+    AdapterError, AdapterEvent, AdapterEventKind, AdapterHandle, AdapterInfo, AgentAdapter,
+    MAX_EVENT_BATCH, ensure_mock_engine_selected,
+};
 pub use config::{CURRENT_SCHEMA_VERSION, ConfigError, ConfigSource, EngineMode, PondConfig};
 pub use config_store::{ConfigLoadOutcome, ConfigSaveOutcome, load_config, save_config};
 pub use route::Route;
