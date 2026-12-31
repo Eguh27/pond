@@ -26,4 +26,5 @@ cargo run -p pond-desktop
 - [Architecture Overview](docs/architecture-overview.md)
 - [External Tool Integration Boundaries](docs/tool-integration.md)
 - [Engineering Rules](docs/engineering-rules.md)
+- [Visual Design System](docs/design-system.md)
 - [Phase 04 Plan](docs/phase-04-plan.md)
