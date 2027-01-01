@@ -114,7 +114,9 @@ pub(super) fn extract_input_detail(raw_input: Option<&serde_json::Value>) -> Opt
     }
 }
 
-pub(super) fn build_permission_summary(
+const TRUNCATED_SUFFIX: &str = " [terpotong]";
+
+fn compose_summary_raw(
     title: Option<&str>,
     detail: Option<&str>,
     locations: &[PathBuf],
@@ -147,13 +149,50 @@ pub(super) fn build_permission_summary(
         }
     }
 
-    let joined = parts.join(" — ");
-    let bounded = truncate_utf8(&joined, MAX_TOOL_SUMMARY_BYTES);
-    if bounded.trim().is_empty() {
-        "tool invocation".to_string()
-    } else {
-        bounded
+    parts.join(" — ")
+}
+
+/// Builds a permission summary without silent truncation.
+/// Returns `Err(actual_bytes)` when the composed summary exceeds `MAX_TOOL_SUMMARY_BYTES`.
+pub(super) fn build_permission_summary(
+    title: Option<&str>,
+    detail: Option<&str>,
+    locations: &[PathBuf],
+    fallback_name: &str,
+) -> Result<String, usize> {
+    let raw = compose_summary_raw(title, detail, locations, fallback_name);
+    if raw.len() > MAX_TOOL_SUMMARY_BYTES {
+        return Err(raw.len());
     }
+    if raw.trim().is_empty() {
+        Ok("tool invocation".to_string())
+    } else {
+        Ok(raw)
+    }
+}
+
+/// Builds a bounded tool-activity log summary, marking truncation explicitly with `[terpotong]`.
+pub(super) fn build_tool_activity_summary(
+    title: Option<&str>,
+    detail: Option<&str>,
+    locations: &[PathBuf],
+    fallback_name: &str,
+) -> String {
+    let raw = compose_summary_raw(title, detail, locations, fallback_name);
+    if raw.len() <= MAX_TOOL_SUMMARY_BYTES {
+        return if raw.trim().is_empty() {
+            "tool invocation".to_string()
+        } else {
+            raw
+        };
+    }
+
+    let prefix_limit = MAX_TOOL_SUMMARY_BYTES.saturating_sub(TRUNCATED_SUFFIX.len());
+    let mut end = prefix_limit;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{}", raw[..end].trim_end(), TRUNCATED_SUFFIX)
 }
 
 /// Maps ACP/subprocess failure messages into typed, non-secret `AdapterError` variants.
@@ -245,20 +284,34 @@ mod tests {
 
     #[test]
     fn permission_summary_includes_command_and_path_and_is_bounded() {
+        assert_eq!(MAX_TOOL_SUMMARY_BYTES, 4096);
         let raw = serde_json::json!({ "command": "ls -la /tmp/demo" });
         let detail = extract_input_detail(Some(&raw));
         let locs = vec![PathBuf::from("/tmp/demo/file.txt")];
-        let summary = build_permission_summary(Some("Run shell"), detail.as_deref(), &locs, "sh");
+        let summary =
+            build_permission_summary(Some("Run shell"), detail.as_deref(), &locs, "sh").unwrap();
         assert!(summary.contains("ls -la /tmp/demo"));
         assert!(summary.contains("/tmp/demo/file.txt"));
         assert!(summary.len() <= MAX_TOOL_SUMMARY_BYTES);
 
-        let fallback = build_permission_summary(Some("   "), None, &[], "   ");
+        let medium = "m".repeat(1000);
+        assert_eq!(
+            build_permission_summary(Some(&medium), None, &[], "tool").unwrap(),
+            medium
+        );
+
+        let fallback = build_permission_summary(Some("   "), None, &[], "   ").unwrap();
         assert!(!fallback.trim().is_empty());
 
         let huge = "x".repeat(MAX_TOOL_SUMMARY_BYTES + 200);
-        let clipped = build_permission_summary(Some(&huge), None, &[], "tool");
-        assert_eq!(clipped.len(), MAX_TOOL_SUMMARY_BYTES);
+        assert_eq!(
+            build_permission_summary(Some(&huge), None, &[], "tool"),
+            Err(MAX_TOOL_SUMMARY_BYTES + 200)
+        );
+
+        let logged = build_tool_activity_summary(Some(&huge), None, &[], "tool");
+        assert!(logged.len() <= MAX_TOOL_SUMMARY_BYTES);
+        assert!(logged.ends_with("[terpotong]"));
     }
 
     #[test]

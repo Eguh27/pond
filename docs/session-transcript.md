@@ -50,7 +50,7 @@ One JSONL file per `SessionId` at an explicit caller-supplied path (platform use
 - **Schema version:** `TRANSCRIPT_SCHEMA_VERSION = 1`. Unsupported/missing versions fail explicitly (no migration, no silent rewrite).
 - **Validated record API:** `TranscriptRecord` fields are private with read-only getters and validated constructors (`user_message`, `assistant_message`) returning `Result<Self, TranscriptError>`.
 - **Contiguous 1-based sequence contract:** Records must form a strict contiguous sequence `1, 2, 3, ...` with no gaps, duplicates, or backward jumps. Overflow beyond `u64::MAX` returns `SequenceOverflow`. Callers can query `TranscriptLoadOutcome::next_expected_sequence()` or `next_expected_sequence(&records)`.
-- **Bounds:** `MAX_PROMPT_BYTES = 64 KiB`, `MAX_CHUNK_BYTES = 16 KiB`, `MAX_ASSISTANT_TEXT_BYTES = 256 KiB`, `MAX_RUNTIME_THOUGHT_BYTES = 32 KiB`, `MAX_TOOL_ACTIVITIES = 64`, `MAX_TOOL_NAME_LEN = 128`, `MAX_TOOL_SUMMARY_BYTES = 512`, `MAX_PERMISSION_ID_LEN = 128`, `MAX_ERROR_MESSAGE_BYTES = 1024`, `MAX_RECORD_BYTES = 300 KiB`, `MAX_TRANSCRIPT_BYTES = 16 MiB`.
+- **Bounds:** `MAX_PROMPT_BYTES = 64 KiB`, `MAX_CHUNK_BYTES = 16 KiB`, `MAX_ASSISTANT_TEXT_BYTES = 256 KiB`, `MAX_RUNTIME_THOUGHT_BYTES = 32 KiB`, `MAX_TOOL_ACTIVITIES = 64`, `MAX_TOOL_NAME_LEN = 128`, `MAX_TOOL_SUMMARY_BYTES = 4096`, `MAX_PERMISSION_ID_LEN = 128`, `MAX_ERROR_MESSAGE_BYTES = 1024`, `MAX_RECORD_BYTES = 300 KiB`, `MAX_TRANSCRIPT_BYTES = 16 MiB`.
 
 ## 5. Final-Newline, Load & Recovery Matrix
 

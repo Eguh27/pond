@@ -73,6 +73,22 @@ fn main() {
             "shutdown_and_drop_terminate_child_process",
             shutdown_and_drop_terminate_child_process,
         ),
+        (
+            "oversized_permission_summary_auto_rejects_with_recoverable_error",
+            oversized_permission_summary_auto_rejects_with_recoverable_error,
+        ),
+        (
+            "queued_permissions_deliver_sequentially",
+            queued_permissions_deliver_sequentially,
+        ),
+        (
+            "cancel_cancels_entire_permission_queue",
+            cancel_cancels_entire_permission_queue,
+        ),
+        (
+            "notifications_buffered_during_permission_are_delivered_in_order",
+            notifications_buffered_during_permission_are_delivered_in_order,
+        ),
     ];
 
     println!("running {} goose_acp integration tests", tests.len());
@@ -326,6 +342,205 @@ fn shutdown_and_drop_terminate_child_process() {
     wait_for_process_exit(pid_drop);
 }
 
+fn oversized_permission_summary_auto_rejects_with_recoverable_error() {
+    let mut coord = start_coordinator("perm-oversized", &[]);
+    wait_until_phase(&mut coord, SessionPhase::Ready);
+
+    // 1. Oversized permission summary must be auto-rejected (RejectOnce) with RecoverableError.
+    coord.submit_prompt("permission-oversized").unwrap();
+    let deadline = Instant::now() + POLL_TIMEOUT;
+    let mut reply = String::new();
+    let mut recoverable = Vec::new();
+    while Instant::now() < deadline {
+        let report = coord.step(32).expect("step should succeed");
+        if let StepStatus::StoppedOnError { error } = report.status {
+            panic!("unexpected StoppedOnError: {error:?}");
+        }
+        assert_ne!(
+            coord.session().phase(),
+            SessionPhase::AwaitingPermission,
+            "oversized permission must be auto-rejected, not shown to user"
+        );
+        recoverable.extend(report.recoverable_errors);
+        for rec in report.eligible_records {
+            if rec.kind() == pond_core::TranscriptEntryKind::AssistantMessage {
+                reply.push_str(rec.text());
+            }
+        }
+        if coord.session().phase() == SessionPhase::Ready {
+            break;
+        }
+        std::thread::sleep(POLL_SLEEP);
+    }
+    assert_eq!(coord.session().phase(), SessionPhase::Ready);
+    assert_eq!(reply, "permission-outcome:reject_once");
+    assert!(
+        !recoverable.is_empty(),
+        "expected RecoverableError explaining automatic rejection"
+    );
+
+    // 2. Oversized tool activity summary is truncated with "[terpotong]" marker.
+    coord.submit_prompt("tool-oversized").unwrap();
+    let deadline = Instant::now() + POLL_TIMEOUT;
+    let mut observed_tool_summary: Option<String> = None;
+    while Instant::now() < deadline {
+        let report = coord.step(1).expect("step should succeed");
+        if let StepStatus::StoppedOnError { error } = report.status {
+            panic!("unexpected StoppedOnError: {error:?}");
+        }
+        if let Some(tool) = coord.session().recent_tools().first() {
+            observed_tool_summary = tool.summary.clone();
+        }
+        if coord.session().phase() == SessionPhase::Ready {
+            break;
+        }
+        std::thread::sleep(POLL_SLEEP);
+    }
+    let summary = observed_tool_summary.expect("expected tool activity summary");
+    assert!(
+        summary.len() <= pond_core::MAX_TOOL_SUMMARY_BYTES,
+        "summary exceeded MAX_TOOL_SUMMARY_BYTES: {}",
+        summary.len()
+    );
+    assert!(
+        summary.ends_with("[terpotong]"),
+        "expected truncated tool summary to end with [terpotong], got tail: {:?}",
+        &summary[summary.len().saturating_sub(32)..]
+    );
+
+    coord.shutdown().unwrap();
+}
+
+fn queued_permissions_deliver_sequentially() {
+    let mut coord = start_coordinator("perm-queue", &[]);
+    wait_until_phase(&mut coord, SessionPhase::Ready);
+
+    coord.submit_prompt("permission-queue").unwrap();
+    wait_until_phase(&mut coord, SessionPhase::AwaitingPermission);
+    // Give the second concurrent permission request time to reach the adapter.
+    std::thread::sleep(Duration::from_millis(60));
+
+    let first_report = coord
+        .step(32)
+        .expect("stepping with queued permission must not fault");
+    assert!(
+        first_report.is_ok(),
+        "unexpected status: {:?}",
+        first_report.status
+    );
+    let first = coord
+        .session()
+        .pending_permission()
+        .expect("first pending permission")
+        .clone();
+    assert_eq!(first.request_id, "call-q-1");
+
+    coord
+        .resolve_permission(&first.request_id, PermissionDecision::Approve)
+        .unwrap();
+    wait_until_phase(&mut coord, SessionPhase::AwaitingPermission);
+    let second = coord
+        .session()
+        .pending_permission()
+        .expect("second pending permission")
+        .clone();
+    assert_eq!(second.request_id, "call-q-2");
+
+    coord
+        .resolve_permission(&second.request_id, PermissionDecision::Deny)
+        .unwrap();
+    let reply = wait_until_phase(&mut coord, SessionPhase::Ready);
+    assert_eq!(reply, "q1:allow_once,q2:reject_once");
+
+    coord.shutdown().unwrap();
+}
+
+fn cancel_cancels_entire_permission_queue() {
+    let mut coord = start_coordinator("perm-queue-cancel", &[]);
+    wait_until_phase(&mut coord, SessionPhase::Ready);
+
+    coord.submit_prompt("permission-queue-cancel").unwrap();
+    wait_until_phase(&mut coord, SessionPhase::AwaitingPermission);
+    std::thread::sleep(Duration::from_millis(60));
+
+    assert_eq!(coord.request_cancel().unwrap(), SessionPhase::Cancelling);
+    wait_until_phase(&mut coord, SessionPhase::Ready);
+    assert!(coord.session().pending_permission().is_none());
+
+    // Follow-up turn succeeds cleanly on the same persistent worker.
+    coord.submit_prompt("after-cancel").unwrap();
+    let reply = wait_until_phase(&mut coord, SessionPhase::Ready);
+    assert_eq!(reply, "turn-2:after-cancel");
+
+    coord.shutdown().unwrap();
+}
+
+fn notifications_buffered_during_permission_are_delivered_in_order() {
+    let mut coord = start_coordinator("notif-buffer", &[]);
+    wait_until_phase(&mut coord, SessionPhase::Ready);
+
+    coord
+        .submit_prompt("permission-with-notifications")
+        .unwrap();
+    wait_until_phase(&mut coord, SessionPhase::AwaitingPermission);
+    // Allow concurrent notifications from the agent to arrive while awaiting permission.
+    std::thread::sleep(Duration::from_millis(80));
+
+    let mid_report = coord
+        .step(32)
+        .expect("stepping while awaiting permission must not error");
+    assert!(
+        mid_report.is_ok(),
+        "unexpected status: {:?}",
+        mid_report.status
+    );
+    assert_eq!(coord.session().phase(), SessionPhase::AwaitingPermission);
+
+    let prompt = coord
+        .session()
+        .pending_permission()
+        .expect("pending permission")
+        .clone();
+    coord
+        .resolve_permission(&prompt.request_id, PermissionDecision::Approve)
+        .unwrap();
+
+    let deadline = Instant::now() + POLL_TIMEOUT;
+    let mut reply = String::new();
+    let mut saw_during_tool = false;
+    while Instant::now() < deadline {
+        let report = coord.step(1).expect("step should succeed");
+        if let StepStatus::StoppedOnError { error } = report.status {
+            panic!("unexpected StoppedOnError: {error:?}");
+        }
+        if coord
+            .session()
+            .recent_tools()
+            .iter()
+            .any(|t| t.tool_name == "During tool")
+        {
+            saw_during_tool = true;
+        }
+        for rec in report.eligible_records {
+            if rec.kind() == pond_core::TranscriptEntryKind::AssistantMessage {
+                reply.push_str(rec.text());
+            }
+        }
+        if coord.session().phase() == SessionPhase::Ready {
+            break;
+        }
+        std::thread::sleep(POLL_SLEEP);
+    }
+    assert_eq!(coord.session().phase(), SessionPhase::Ready);
+    assert_eq!(reply, "during-1 during-2 after");
+    assert!(
+        saw_during_tool,
+        "expected tool notification sent while awaiting permission to be delivered"
+    );
+
+    coord.shutdown().unwrap();
+}
+
 #[cfg(unix)]
 fn wait_for_process_exit(pid: u32) {
     let proc_path = format!("/proc/{pid}");
@@ -447,6 +662,199 @@ async fn run_fake_acp_server(fail_not_configured: bool) -> Result<(), Box<dyn st
                                 )),
                             ))?;
                         }
+                        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                    }
+
+                    if prompt == "permission-with-notifications" {
+                        let req = RequestPermissionRequest::new(
+                            sid.clone(),
+                            ToolCallUpdate::new(
+                                "call-notif-1",
+                                ToolCallUpdateFields::new()
+                                    .name("shell")
+                                    .title("Check workspace")
+                                    .raw_input(serde_json::json!({ "command": "ls" })),
+                            ),
+                            vec![
+                                PermissionOption::new(
+                                    "allow_once",
+                                    "Allow once",
+                                    PermissionOptionKind::AllowOnce,
+                                ),
+                                PermissionOption::new(
+                                    "reject_once",
+                                    "Deny",
+                                    PermissionOptionKind::RejectOnce,
+                                ),
+                            ],
+                        );
+                        let sid_notif = sid.clone();
+                        let cx_notif = cx_task.clone();
+                        let notif_fut = async move {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            let _ = cx_notif.send_notification(SessionNotification::new(
+                                sid_notif.clone(),
+                                SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                                    "during-1 ".into(),
+                                )),
+                            ));
+                            let _ = cx_notif.send_notification(SessionNotification::new(
+                                sid_notif.clone(),
+                                SessionUpdate::ToolCall(
+                                    ToolCall::new("tool-during", "During tool")
+                                        .status(ToolCallStatus::Completed),
+                                ),
+                            ));
+                            let _ = cx_notif.send_notification(SessionNotification::new(
+                                sid_notif,
+                                SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                                    "during-2 ".into(),
+                                )),
+                            ));
+                        };
+                        let perm_fut = cx_task.send_request(req).block_task();
+                        let (perm_res, _) = tokio::join!(perm_fut, notif_fut);
+                        let _ = perm_res?;
+                        cx_task.send_notification(SessionNotification::new(
+                            sid,
+                            SessionUpdate::AgentMessageChunk(ContentChunk::new("after".into())),
+                        ))?;
+                        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                    }
+
+                    if prompt == "permission-queue" || prompt == "permission-queue-cancel" {
+                        let id1 = if prompt == "permission-queue" {
+                            "call-q-1"
+                        } else {
+                            "call-qc-1"
+                        };
+                        let id2 = if prompt == "permission-queue" {
+                            "call-q-2"
+                        } else {
+                            "call-qc-2"
+                        };
+                        let make_opts = || {
+                            vec![
+                                PermissionOption::new(
+                                    "allow_once",
+                                    "Allow once",
+                                    PermissionOptionKind::AllowOnce,
+                                ),
+                                PermissionOption::new(
+                                    "reject_once",
+                                    "Deny",
+                                    PermissionOptionKind::RejectOnce,
+                                ),
+                            ]
+                        };
+                        let req1 = RequestPermissionRequest::new(
+                            sid.clone(),
+                            ToolCallUpdate::new(
+                                id1,
+                                ToolCallUpdateFields::new()
+                                    .name("shell")
+                                    .title("First command")
+                                    .raw_input(serde_json::json!({ "command": "echo 1" })),
+                            ),
+                            make_opts(),
+                        );
+                        let req2 = RequestPermissionRequest::new(
+                            sid.clone(),
+                            ToolCallUpdate::new(
+                                id2,
+                                ToolCallUpdateFields::new()
+                                    .name("shell")
+                                    .title("Second command")
+                                    .raw_input(serde_json::json!({ "command": "echo 2" })),
+                            ),
+                            make_opts(),
+                        );
+                        let fut1 = cx_task.send_request(req1).block_task();
+                        let fut2 = async {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                            cx_task.send_request(req2).block_task().await
+                        };
+                        let (res1, res2) = tokio::join!(fut1, fut2);
+                        let o1 = res1?.outcome;
+                        let o2 = res2?.outcome;
+
+                        if prompt == "permission-queue-cancel"
+                            && matches!(o1, RequestPermissionOutcome::Cancelled)
+                            && matches!(o2, RequestPermissionOutcome::Cancelled)
+                        {
+                            return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                        }
+
+                        let label = |o: RequestPermissionOutcome| match o {
+                            RequestPermissionOutcome::Selected(sel) => sel.option_id.0.to_string(),
+                            RequestPermissionOutcome::Cancelled => "cancelled".to_string(),
+                            _ => "other".to_string(),
+                        };
+                        let text = format!("q1:{},q2:{}", label(o1), label(o2));
+                        cx_task.send_notification(SessionNotification::new(
+                            sid,
+                            SessionUpdate::AgentMessageChunk(ContentChunk::new(text.into())),
+                        ))?;
+                        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                    }
+
+                    if prompt == "permission-oversized" {
+                        let tool_update = ToolCallUpdate::new(
+                            "call-perm-big",
+                            ToolCallUpdateFields::new()
+                                .name("shell")
+                                .title("Run oversized command")
+                                .raw_input(serde_json::json!({ "command": "x".repeat(5000) })),
+                        );
+                        let options = vec![
+                            PermissionOption::new(
+                                "allow_once",
+                                "Allow once",
+                                PermissionOptionKind::AllowOnce,
+                            ),
+                            PermissionOption::new(
+                                "reject_once",
+                                "Deny",
+                                PermissionOptionKind::RejectOnce,
+                            ),
+                        ];
+                        let outcome = cx_task
+                            .send_request(RequestPermissionRequest::new(
+                                sid.clone(),
+                                tool_update,
+                                options,
+                            ))
+                            .block_task()
+                            .await?;
+                        let summary = match outcome.outcome {
+                            RequestPermissionOutcome::Selected(sel) => {
+                                format!("permission-outcome:{}", sel.option_id.0)
+                            }
+                            RequestPermissionOutcome::Cancelled => {
+                                "permission-outcome:cancelled".to_string()
+                            }
+                            _ => "permission-outcome:other".to_string(),
+                        };
+                        cx_task.send_notification(SessionNotification::new(
+                            sid,
+                            SessionUpdate::AgentMessageChunk(ContentChunk::new(summary.into())),
+                        ))?;
+                        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                    }
+
+                    if prompt == "tool-oversized" {
+                        cx_task.send_notification(SessionNotification::new(
+                            sid.clone(),
+                            SessionUpdate::ToolCall(
+                                ToolCall::new("tool-big", "Oversized tool")
+                                    .status(ToolCallStatus::Completed)
+                                    .raw_input(serde_json::json!({ "command": "y".repeat(5000) })),
+                            ),
+                        ))?;
+                        cx_task.send_notification(SessionNotification::new(
+                            sid,
+                            SessionUpdate::AgentMessageChunk(ContentChunk::new("done".into())),
+                        ))?;
                         return responder.respond(PromptResponse::new(StopReason::EndTurn));
                     }
 

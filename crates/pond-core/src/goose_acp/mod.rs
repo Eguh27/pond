@@ -201,12 +201,6 @@ impl AgentAdapter for GooseAcpAdapter {
         decision: PermissionDecision,
     ) -> Result<(), AdapterError> {
         self.verify_handle(handle)?;
-        if let Some(worker) = self.worker.as_ref() {
-            worker
-                .shared
-                .awaiting_permission
-                .store(false, Ordering::SeqCst);
-        }
         self.send_command(WorkerCommand::ResolvePermission {
             request_id,
             decision,
@@ -217,10 +211,6 @@ impl AgentAdapter for GooseAcpAdapter {
         self.verify_handle(handle)?;
         if let Some(worker) = self.worker.as_ref() {
             worker.shared.cancelling.store(true, Ordering::SeqCst);
-            worker
-                .shared
-                .awaiting_permission
-                .store(false, Ordering::SeqCst);
             // Drop stale buffered turn events so Session::apply stays valid while Cancelling.
             while let Ok(item) = worker.event_rx.try_recv() {
                 if let WorkerOutput::FatalError(err) = item {
