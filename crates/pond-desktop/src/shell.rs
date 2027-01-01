@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{
     Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
+    Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
 use pond_core::{
     AgentStatus, AppState, ChatController, CoordinatorError, MockAdapter, MockScenario, Route,
@@ -43,6 +43,7 @@ pub struct PondShell {
     chat: Option<ChatController<MockAdapter>>,
     chat_error: Option<String>,
     recoverable_errors: Vec<String>,
+    message_scroll: ScrollHandle,
     tick_task: Option<Task<()>>,
 }
 
@@ -79,6 +80,7 @@ impl PondShell {
             chat,
             chat_error,
             recoverable_errors: Vec::new(),
+            message_scroll: ScrollHandle::new(),
             tick_task: None,
         };
         shell.start_tick_loop(cx);
@@ -115,6 +117,7 @@ impl PondShell {
                 self.state.clear_draft();
                 self.chat_error = None;
                 self.recoverable_errors.clear();
+                self.message_scroll.scroll_to_bottom();
                 self.start_tick_loop(cx);
             }
             Err(err) => {
@@ -153,6 +156,7 @@ impl PondShell {
         let keep_going = match chat.tick() {
             Ok(report) => {
                 self.recoverable_errors.extend(report.recoverable_errors);
+                self.message_scroll.scroll_to_bottom();
                 chat.is_busy()
             }
             Err(err) => {
@@ -431,6 +435,7 @@ impl PondShell {
                     is_busy: self.is_chat_busy(),
                     error: self.chat_error.as_deref(),
                     recoverable_errors: &self.recoverable_errors,
+                    scroll_handle: &self.message_scroll,
                 };
                 conversation::render_conversation(
                     &self.state,

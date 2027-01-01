@@ -326,8 +326,7 @@ pub fn send_button(
     let tooltip_theme = *theme;
     let hover_bg = theme.accent_hover;
     let pressed_bg = theme.accent_pressed;
-    let focus_border_enabled = theme.focus_ring_on_accent;
-    let focus_border_disabled = theme.focus_ring;
+    let focus_border = theme.focus_ring_on_accent;
 
     let mut button = div()
         .id(id)
@@ -356,7 +355,7 @@ pub fn send_button(
             .bg(theme.accent_primary)
             .hover(move |style| style.bg(hover_bg))
             .active(move |style| style.bg(pressed_bg))
-            .focus_visible(move |style| style.border_color(focus_border_enabled))
+            .focus_visible(move |style| style.border_color(focus_border))
             .cursor_pointer()
             .on_click(on_click)
             .child(render_icon(Icon::ArrowUp, 16.0, theme.text_on_accent));
@@ -365,7 +364,6 @@ pub fn send_button(
             .border_1()
             .border_color(theme.border_strong)
             .bg(theme.surface_elevated)
-            .focus_visible(move |style| style.border_color(focus_border_disabled))
             .child(render_icon(Icon::ArrowUp, 16.0, theme.text_muted));
     }
 

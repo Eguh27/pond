@@ -1,6 +1,6 @@
 use gpui::{
     Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
+    ParentElement, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use pond_core::{AppState, Route, SessionPhase, TranscriptRecord};
 
@@ -22,6 +22,7 @@ pub struct ChatViewSnapshot<'a> {
     pub is_busy: bool,
     pub error: Option<&'a str>,
     pub recoverable_errors: &'a [String],
+    pub scroll_handle: &'a ScrollHandle,
 }
 
 pub fn render_conversation(
@@ -144,7 +145,14 @@ pub fn render_conversation(
             )
             .into_any_element()
     } else {
-        message_list(chat.messages, chat.streaming_text, theme).into_any_element()
+        message_list(
+            chat.messages,
+            chat.streaming_text,
+            "Mock",
+            chat.scroll_handle,
+            theme,
+        )
+        .into_any_element()
     };
 
     let mut root = div()

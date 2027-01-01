@@ -1,6 +1,6 @@
 use gpui::{
-    FontWeight, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement,
-    Styled, div, px, relative,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, div, px, relative,
 };
 use pond_core::{TranscriptEntryKind, TranscriptRecord};
 
@@ -10,10 +10,13 @@ use crate::theme::{FONT_BODY, FONT_BODY_LINE_HEIGHT, FONT_META, Theme};
 pub fn message_list(
     messages: &[TranscriptRecord],
     streaming_text: &str,
+    assistant_label: &'static str,
+    scroll_handle: &ScrollHandle,
     theme: &Theme,
 ) -> impl IntoElement {
     let mut list = div()
         .id("conversation-message-list")
+        .track_scroll(scroll_handle)
         .flex_1()
         .min_h_0()
         .w_full()
@@ -29,7 +32,7 @@ pub fn message_list(
     for record in messages {
         let (sender_label, is_user) = match record.kind() {
             TranscriptEntryKind::UserMessage => ("You", true),
-            TranscriptEntryKind::AssistantMessage => ("Mock", false),
+            TranscriptEntryKind::AssistantMessage => (assistant_label, false),
         };
         list = list.child(message_bubble(
             sender_label,
@@ -42,7 +45,7 @@ pub fn message_list(
 
     if !streaming_text.is_empty() {
         list = list.child(message_bubble(
-            "Mock · Streaming",
+            format!("{assistant_label} · Streaming"),
             streaming_text.to_string(),
             false,
             true,
@@ -54,7 +57,7 @@ pub fn message_list(
 }
 
 fn message_bubble(
-    sender_label: &'static str,
+    sender_label: impl Into<SharedString>,
     body: String,
     is_user: bool,
     is_streaming: bool,
@@ -109,7 +112,7 @@ fn message_bubble(
                     .text_size(px(FONT_META))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(label_color)
-                    .child(sender_label),
+                    .child(sender_label.into()),
             )
             .child(
                 div()
