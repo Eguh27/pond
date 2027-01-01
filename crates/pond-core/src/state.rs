@@ -11,6 +11,7 @@ const FALLBACK_WORKSPACE_LABEL: &str = "Workspace not set";
 pub enum AgentStatus {
     Disconnected,
     MockSimulated,
+    GooseAcp,
 }
 
 impl AgentStatus {
@@ -18,6 +19,7 @@ impl AgentStatus {
         match self {
             AgentStatus::Disconnected => "Disconnected",
             AgentStatus::MockSimulated => "Mock (simulated)",
+            AgentStatus::GooseAcp => "Goose (ACP)",
         }
     }
 
@@ -25,6 +27,7 @@ impl AgentStatus {
         match self {
             AgentStatus::Disconnected => "No agent adapter is currently active.",
             AgentStatus::MockSimulated => "Mock adapter active (offline simulated responses).",
+            AgentStatus::GooseAcp => "Goose ACP subprocess active (host environment, no sandbox).",
         }
     }
 }
@@ -448,6 +451,18 @@ mod tests {
         assert_eq!(
             state.execution_context().agent_status,
             AgentStatus::MockSimulated
+        );
+
+        state.set_agent_status(AgentStatus::GooseAcp);
+        assert_eq!(state.agent_status(), AgentStatus::GooseAcp);
+        assert_eq!(state.agent_status().label(), "Goose (ACP)");
+        assert_eq!(
+            state.agent_status().detail(),
+            "Goose ACP subprocess active (host environment, no sandbox)."
+        );
+        assert_eq!(
+            state.execution_context().agent_status,
+            AgentStatus::GooseAcp
         );
     }
 }

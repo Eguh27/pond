@@ -58,6 +58,7 @@ const BORDER_STRONG_HEX: u32 = 0x62_66_79;
 const ERROR_HEX: u32 = 0xF1_7C_87;
 const DESTRUCTIVE_BG_HEX: u32 = 0x2D_1B_20;
 const DESTRUCTIVE_PRESSED_HEX: u32 = 0x39_20_27;
+const OVERLAY_SCRIM_HEX: u32 = 0x10_11_14_CC;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
@@ -70,6 +71,7 @@ pub struct Theme {
     pub surface_pressed: Rgba,
     pub surface_active: Rgba,
     pub input_bg: Rgba,
+    pub overlay_scrim: Rgba,
     pub transparent: Rgba,
 
     // Brand accents
@@ -127,6 +129,7 @@ impl Theme {
             surface_pressed: rgb(SURFACE_PRESSED_HEX),
             surface_active: rgb(SURFACE_ACTIVE_HEX),
             input_bg: rgb(INPUT_BACKGROUND_HEX),
+            overlay_scrim: rgba(OVERLAY_SCRIM_HEX),
             transparent: rgba(0x0000_0000),
 
             accent_primary: rgb(ACCENT_PRIMARY_HEX),

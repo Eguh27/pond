@@ -31,7 +31,8 @@ Single source of truth for Pond's GPUI design tokens lives in [crates/pond-deskt
 | Borders | `BORDER_SUBTLE` | `#2A2C35` | Card edges & hairline row dividers. |
 | Borders | `BORDER_DEFAULT` | `#343640` | Icon containers & tooltip borders. |
 | Borders | `BORDER_STRONG` | **`#626679`** | Minimally adjusted from `#3A3D49` so control borders pass WCAG `>= 3.0:1` on `#1A1B21`. |
-| Semantic | `ERROR` / `DESTRUCTIVE_BG` / `DESTRUCTIVE_PRESSED` | `#F17C87` / `#2D1B20` / `#392027` | Used on `Clear` ghost button hover/pressed (`6.18:1` on `#2D1B20`). |
+| Semantic | `ERROR` / `DESTRUCTIVE_BG` / `DESTRUCTIVE_PRESSED` | `#F17C87` / `#2D1B20` / `#392027` | Used on `Clear` ghost button hover/pressed and error/permission banners (`6.18:1` on `#2D1B20`). |
+| Overlay | `OVERLAY_SCRIM` | `#101114CC` | Translucent backdrop behind blocking contextual dialogs (`permission_dialog`). |
 
 *Reference semantic tokens reserved for later slices (not instantiated in Slice 1.2 runtime code):* `SUCCESS #56CFA0`, `WARNING #E8B86D`, `INFO #82A7F8`, `TEXT_DISABLED #5D606D`, `ACCENT_SECONDARY #B6A9FF`.
 

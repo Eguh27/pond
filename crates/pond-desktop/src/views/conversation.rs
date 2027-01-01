@@ -5,7 +5,8 @@ use gpui::{
 use pond_core::{AppState, Route, SessionPhase, TranscriptRecord};
 
 use crate::components::{
-    ghost_destructive_button, page_header, pond_mark_badge, send_button, status_badge,
+    ghost_destructive_button, page_header, pond_mark_badge, secondary_button, send_button,
+    status_badge,
 };
 use crate::icons::Icon;
 use crate::shell::PondShell;
@@ -20,6 +21,9 @@ pub struct ChatViewSnapshot<'a> {
     pub streaming_text: &'a str,
     pub phase: Option<SessionPhase>,
     pub is_busy: bool,
+    pub is_failed: bool,
+    pub assistant_label: &'static str,
+    pub is_simulated: bool,
     pub error: Option<&'a str>,
     pub recoverable_errors: &'a [String],
     pub scroll_handle: &'a ScrollHandle,
@@ -36,30 +40,63 @@ pub fn render_conversation(
     let draft = state.conversation_draft().to_string();
     let has_draft = state.has_draft();
     let is_composer_focused = composer_focus.is_focused(window);
-    let can_send =
-        chat.phase == Some(SessionPhase::Ready) && !chat.is_busy && !draft.trim().is_empty();
+    let can_send = chat.phase == Some(SessionPhase::Ready)
+        && !chat.is_busy
+        && !chat.is_failed
+        && !draft.trim().is_empty();
+    let can_stop = matches!(
+        chat.phase,
+        Some(SessionPhase::Streaming | SessionPhase::AwaitingPermission)
+    );
+    let show_restart = chat.is_failed || chat.phase.is_none();
 
     let (status_text, status_color) = match chat.phase {
-        Some(SessionPhase::Starting) => ("Mock session starting…", theme.text_accent),
-        Some(_) if chat.is_busy => ("Streaming mock reply…", theme.text_accent),
-        Some(SessionPhase::Ready) => (
-            "Mock ready · Enter to send · Shift+Enter for newline",
+        Some(SessionPhase::Starting) => (
+            format!("{} starting…", chat.assistant_label),
+            theme.text_accent,
+        ),
+        Some(SessionPhase::AwaitingPermission) => (
+            format!("{} waiting for permission…", chat.assistant_label),
+            theme.text_accent,
+        ),
+        Some(SessionPhase::Cancelling) => (
+            format!("Stopping {}…", chat.assistant_label),
+            theme.text_accent,
+        ),
+        Some(_) if chat.is_busy => (
+            format!("{} responding…", chat.assistant_label),
+            theme.text_accent,
+        ),
+        Some(SessionPhase::Ready) if !chat.is_failed => (
+            format!(
+                "{} ready · Enter to send · Shift+Enter for newline",
+                chat.assistant_label
+            ),
             theme.text_muted,
         ),
-        Some(phase) => (phase.label(), theme.text_muted),
-        None => ("Mock session unavailable", theme.error),
+        Some(SessionPhase::Error) => (
+            format!("{} stopped with error", chat.assistant_label),
+            theme.error,
+        ),
+        Some(phase) => (phase.label().to_string(), theme.text_muted),
+        None => (format!("{} unavailable", chat.assistant_label), theme.error),
     };
 
     let (send_tooltip, send_aria_label) = if can_send {
         ("Send message (Enter)", "Send message")
+    } else if chat.phase == Some(SessionPhase::AwaitingPermission) {
+        (
+            "Respond to the permission dialog first",
+            "Send unavailable while awaiting permission",
+        )
     } else if chat.is_busy {
         (
             "Wait for current reply to finish",
             "Send unavailable while streaming",
         )
-    } else if chat.phase != Some(SessionPhase::Ready) {
+    } else if chat.phase != Some(SessionPhase::Ready) || chat.is_failed {
         (
-            "Mock session not ready",
+            "Session not ready",
             "Send unavailable while session is not ready",
         )
     } else {
@@ -67,6 +104,12 @@ pub fn render_conversation(
             "Type a message to send",
             "Send unavailable for empty message",
         )
+    };
+
+    let badge_label = if chat.is_simulated {
+        "Mock - balasan simulasi"
+    } else {
+        chat.assistant_label
     };
 
     let composer_border = if is_composer_focused {
@@ -91,6 +134,19 @@ pub fn render_conversation(
             theme,
             cx.listener(|this, _, window, cx| {
                 this.clear_draft(window, cx);
+            }),
+        ));
+    }
+
+    if can_stop {
+        composer_actions = composer_actions.child(secondary_button(
+            "composer-stop",
+            "Stop",
+            None,
+            "Stop current reply",
+            theme,
+            cx.listener(|this, _, _, cx| {
+                this.cancel_turn(cx);
             }),
         ));
     }
@@ -135,7 +191,11 @@ pub fn render_conversation(
                     .text_size(px(FONT_BODY))
                     .line_height(px(FONT_BODY_LINE_HEIGHT))
                     .text_color(theme.text_secondary)
-                    .child("Send a message to preview simulated streaming replies locally."),
+                    .child(if chat.is_simulated {
+                        "Send a message to preview simulated streaming replies locally."
+                    } else {
+                        "Send a message to work with the active agent in this workspace."
+                    }),
             )
             .child(
                 div()
@@ -148,7 +208,7 @@ pub fn render_conversation(
         message_list(
             chat.messages,
             chat.streaming_text,
-            "Mock",
+            chat.assistant_label,
             chat.scroll_handle,
             theme,
         )
@@ -177,18 +237,18 @@ pub fn render_conversation(
                     Route::Conversation.description(),
                     theme,
                 )))
-                .child(status_badge("Mock - balasan simulasi", theme)),
+                .child(status_badge(badge_label, theme)),
         )
         .child(content_area);
 
-    if chat.error.is_some() || !chat.recoverable_errors.is_empty() {
+    if chat.error.is_some() || !chat.recoverable_errors.is_empty() || show_restart {
         let mut banner = div()
             .id("conversation-error-banner")
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(theme.space_1))
+            .gap(px(theme.space_2))
             .px(px(theme.space_3))
             .py(px(theme.space_2))
             .rounded(px(theme.radius_md))
@@ -219,6 +279,21 @@ pub fn render_conversation(
                     .text_color(theme.error)
                     .child(warning.clone()),
             );
+        }
+
+        if show_restart {
+            banner = banner.child(div().flex().flex_row().items_center().justify_end().child(
+                secondary_button(
+                    "conversation-restart",
+                    "Mulai ulang sesi",
+                    None,
+                    "Restart chat session",
+                    theme,
+                    cx.listener(|this, _, _, cx| {
+                        this.restart_session(cx);
+                    }),
+                ),
+            ));
         }
 
         root = root.child(banner);

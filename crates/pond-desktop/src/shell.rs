@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
@@ -6,8 +6,8 @@ use gpui::{
     Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
 use pond_core::{
-    AgentStatus, AppState, ChatController, CoordinatorError, MockAdapter, MockScenario, Route,
-    SessionId,
+    AgentAdapter, AgentStatus, AppState, ChatController, CoordinatorError, EngineMode,
+    GooseAcpAdapter, MockAdapter, MockScenario, PermissionDecision, Route, SessionId, load_config,
 };
 
 use crate::components::pond_mark_badge;
@@ -17,8 +17,9 @@ use crate::theme::{FONT_CAPTION, FONT_CARD_TITLE, FONT_META, SIDEBAR_WIDTH, Them
 use crate::ui_state::{NavGroupId, UiShellState};
 use crate::views::conversation::ChatViewSnapshot;
 use crate::views::{conversation, overview, settings};
+use crate::widgets::permission_dialog;
 
-const CHAT_TICK_INTERVAL: Duration = Duration::from_millis(200);
+const CHAT_TICK_INTERVAL: Duration = Duration::from_millis(50);
 
 actions!(
     pond,
@@ -40,33 +41,23 @@ pub struct PondShell {
     pub composer_focus: FocusHandle,
     workspace_group_focus: FocusHandle,
     system_group_focus: FocusHandle,
-    chat: Option<ChatController<MockAdapter>>,
+    chat: Option<ChatController<Box<dyn AgentAdapter>>>,
     chat_error: Option<String>,
     recoverable_errors: Vec<String>,
     message_scroll: ScrollHandle,
     tick_task: Option<Task<()>>,
+    session_counter: u64,
 }
 
 impl PondShell {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut state = AppState::default();
-        let workspace_dir = state.workspace_dir().map(Path::to_path_buf);
-        let chat_result = SessionId::new("local-1")
-            .map_err(CoordinatorError::from)
-            .and_then(|id| {
-                ChatController::start(
-                    id,
-                    MockAdapter::new(MockScenario::default_offline()),
-                    workspace_dir,
-                )
-            });
+        let fallback_cwd = std::env::current_dir().ok();
+        let (mut state, config_error) = load_initial_state(fallback_cwd);
+        let session_counter = 1u64;
 
-        let (chat, chat_error) = match chat_result {
-            Ok(controller) => {
-                state.set_agent_status(AgentStatus::MockSimulated);
-                (Some(controller), None)
-            }
-            Err(err) => (None, Some(err.to_string())),
+        let (chat, chat_error) = match config_error {
+            Some(err) => (None, Some(err)),
+            None => start_chat_for_state(&mut state, session_counter),
         };
 
         let mut shell = Self {
@@ -82,7 +73,15 @@ impl PondShell {
             recoverable_errors: Vec::new(),
             message_scroll: ScrollHandle::new(),
             tick_task: None,
+            session_counter,
         };
+
+        cx.on_app_quit(|this, _cx| {
+            this.shutdown_chat();
+            async {}
+        })
+        .detach();
+
         shell.start_tick_loop(cx);
         shell
     }
@@ -92,9 +91,17 @@ impl PondShell {
     }
 
     fn clear_transient_chat_error(&mut self) {
-        if self.chat.is_some() {
+        if self.chat.as_ref().is_some_and(|c| !c.is_failed()) {
             self.chat_error = None;
         }
+    }
+
+    pub fn shutdown_chat(&mut self) {
+        drop(self.tick_task.take());
+        if let Some(mut chat) = self.chat.take() {
+            let _ = chat.shutdown();
+        }
+        self.state.set_agent_status(AgentStatus::Disconnected);
     }
 
     pub fn clear_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,7 +113,7 @@ impl PondShell {
 
     pub fn send_draft(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.chat.as_mut() else {
-            self.chat_error = Some("Mock chat session is not active.".to_string());
+            self.chat_error = Some("No active chat session.".to_string());
             cx.notify();
             return;
         };
@@ -121,6 +128,82 @@ impl PondShell {
                 self.start_tick_loop(cx);
             }
             Err(err) => {
+                self.chat_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn resolve_permission(
+        &mut self,
+        request_id: String,
+        decision: PermissionDecision,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chat.as_mut() else {
+            return;
+        };
+        match chat.resolve_permission(&request_id, decision) {
+            Ok(_) => {
+                self.chat_error = None;
+                self.start_tick_loop(cx);
+            }
+            Err(err) => {
+                self.chat_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_turn(&mut self, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat.as_mut() else {
+            return;
+        };
+        match chat.cancel() {
+            Ok(_) => {
+                self.chat_error = None;
+                self.start_tick_loop(cx);
+            }
+            Err(err) => {
+                self.chat_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn restart_session(&mut self, cx: &mut Context<Self>) {
+        drop(self.tick_task.take());
+        self.session_counter = self.session_counter.saturating_add(1);
+        let session_id = match SessionId::new(format!("local-{}", self.session_counter)) {
+            Ok(id) => id,
+            Err(err) => {
+                self.chat_error = Some(err.to_string());
+                self.state.set_agent_status(AgentStatus::Disconnected);
+                cx.notify();
+                return;
+            }
+        };
+
+        let engine_mode = self.state.selected_engine();
+        let adapter = build_adapter(engine_mode);
+        let workspace_dir = self.state.workspace_dir().map(Path::to_path_buf);
+
+        let result = match self.chat.as_mut() {
+            Some(chat) => chat.restart(session_id, adapter, workspace_dir),
+            None => ChatController::start(session_id, adapter, workspace_dir).map(|controller| {
+                self.chat = Some(controller);
+            }),
+        };
+
+        match result {
+            Ok(()) => {
+                self.state.set_agent_status(status_for_engine(engine_mode));
+                self.chat_error = None;
+                self.recoverable_errors.clear();
+                self.start_tick_loop(cx);
+            }
+            Err(err) => {
+                self.state.set_agent_status(AgentStatus::Disconnected);
                 self.chat_error = Some(err.to_string());
             }
         }
@@ -160,6 +243,7 @@ impl PondShell {
                 chat.is_busy()
             }
             Err(err) => {
+                self.state.set_agent_status(AgentStatus::Disconnected);
                 self.chat_error = Some(err.to_string());
                 false
             }
@@ -425,6 +509,14 @@ impl PondShell {
                 overview::render_overview(&self.state, &theme, cx).into_any_element()
             }
             Route::Conversation => {
+                let adapter_info = self.chat.as_ref().map(ChatController::adapter_info);
+                let assistant_label = adapter_info
+                    .map(|info| info.display_name)
+                    .unwrap_or_else(|| self.state.selected_engine().label());
+                let is_simulated = adapter_info
+                    .map(|info| info.is_simulated)
+                    .unwrap_or(self.state.selected_engine() == EngineMode::Mock);
+
                 let chat_snapshot = ChatViewSnapshot {
                     messages: self.chat.as_ref().map_or(&[], ChatController::messages),
                     streaming_text: self
@@ -433,6 +525,9 @@ impl PondShell {
                         .map_or("", ChatController::streaming_text),
                     phase: self.chat.as_ref().map(ChatController::phase),
                     is_busy: self.is_chat_busy(),
+                    is_failed: self.chat.as_ref().is_some_and(ChatController::is_failed),
+                    assistant_label,
+                    is_simulated,
                     error: self.chat_error.as_deref(),
                     recoverable_errors: &self.recoverable_errors,
                     scroll_handle: &self.message_scroll,
@@ -475,9 +570,15 @@ impl Render for PondShell {
         let theme = self.theme;
         let sidebar = self.render_sidebar(cx);
         let content = self.render_content(window, cx);
+        let pending_permission = self
+            .chat
+            .as_ref()
+            .and_then(ChatController::pending_permission)
+            .cloned();
 
-        div()
+        let mut root = div()
             .id("pond-root")
+            .relative()
             .track_focus(&self.root_focus)
             .size_full()
             .flex()
@@ -499,10 +600,103 @@ impl Render for PondShell {
             .on_action(cx.listener(|this, _: &GoSettings, window, cx| {
                 this.navigate_to(Route::Settings, window, cx);
             }))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| {
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.shutdown_chat();
                 cx.quit();
             }))
             .child(sidebar)
-            .child(content)
+            .child(content);
+
+        if let Some(prompt) = pending_permission {
+            let approve_id = prompt.request_id.clone();
+            let deny_id = prompt.request_id.clone();
+            let cwd = self.state.workspace_label().to_string();
+            root = root.child(permission_dialog(
+                &prompt,
+                &cwd,
+                &theme,
+                cx.listener(move |this, _, _, cx| {
+                    this.resolve_permission(approve_id.clone(), PermissionDecision::Approve, cx);
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.resolve_permission(deny_id.clone(), PermissionDecision::Deny, cx);
+                }),
+            ));
+        }
+
+        root
+    }
+}
+
+fn default_config_path() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("POND_CONFIG")
+        && !explicit.is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("pond").join("pond.toml"));
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("pond")
+                .join("pond.toml")
+        })
+}
+
+fn load_initial_state(fallback_cwd: Option<PathBuf>) -> (AppState, Option<String>) {
+    let Some(path) = default_config_path() else {
+        return (AppState::new(fallback_cwd), None);
+    };
+    match load_config(&path) {
+        Ok(outcome) => match AppState::from_load_outcome(outcome, fallback_cwd.clone()) {
+            Ok(state) => (state, None),
+            Err(err) => (AppState::new(fallback_cwd), Some(err.to_string())),
+        },
+        Err(err) => (AppState::new(fallback_cwd), Some(err.to_string())),
+    }
+}
+
+fn build_adapter(mode: EngineMode) -> Box<dyn AgentAdapter> {
+    match mode {
+        EngineMode::Goose => Box::new(GooseAcpAdapter::default()),
+        EngineMode::Mock => Box::new(MockAdapter::new(MockScenario::default_offline())),
+    }
+}
+
+fn status_for_engine(mode: EngineMode) -> AgentStatus {
+    match mode {
+        EngineMode::Goose => AgentStatus::GooseAcp,
+        EngineMode::Mock => AgentStatus::MockSimulated,
+    }
+}
+
+fn start_chat_for_state(
+    state: &mut AppState,
+    session_counter: u64,
+) -> (
+    Option<ChatController<Box<dyn AgentAdapter>>>,
+    Option<String>,
+) {
+    let engine_mode = state.selected_engine();
+    let workspace_dir = state.workspace_dir().map(Path::to_path_buf);
+    let chat_result = SessionId::new(format!("local-{session_counter}"))
+        .map_err(CoordinatorError::from)
+        .and_then(|id| ChatController::start(id, build_adapter(engine_mode), workspace_dir));
+
+    match chat_result {
+        Ok(controller) => {
+            state.set_agent_status(status_for_engine(engine_mode));
+            (Some(controller), None)
+        }
+        Err(err) => {
+            state.set_agent_status(AgentStatus::Disconnected);
+            (None, Some(err.to_string()))
+        }
     }
 }
