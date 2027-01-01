@@ -1,15 +1,23 @@
+use std::path::Path;
+use std::time::Duration;
+
 use gpui::{
     Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, Window, actions, div, px,
+    Render, Role, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
-use pond_core::{AppState, Route};
+use pond_core::{
+    AppState, ChatController, CoordinatorError, MockAdapter, MockScenario, Route, SessionId,
+};
 
 use crate::components::pond_mark_badge;
 use crate::icons::Icon;
 use crate::navigation::{nav_group, nav_item};
 use crate::theme::{FONT_CAPTION, FONT_CARD_TITLE, FONT_META, SIDEBAR_WIDTH, Theme};
 use crate::ui_state::{NavGroupId, UiShellState};
+use crate::views::conversation::ChatViewSnapshot;
 use crate::views::{conversation, overview, settings};
+
+const CHAT_TICK_INTERVAL: Duration = Duration::from_millis(200);
 
 actions!(
     pond,
@@ -31,19 +39,125 @@ pub struct PondShell {
     pub composer_focus: FocusHandle,
     workspace_group_focus: FocusHandle,
     system_group_focus: FocusHandle,
+    chat: Option<ChatController<MockAdapter>>,
+    chat_error: Option<String>,
+    recoverable_errors: Vec<String>,
+    tick_task: Option<Task<()>>,
 }
 
 impl PondShell {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            state: AppState::default(),
+        let state = AppState::default();
+        let workspace_dir = state.workspace_dir().map(Path::to_path_buf);
+        let chat_result = SessionId::new("local-1")
+            .map_err(CoordinatorError::from)
+            .and_then(|id| {
+                ChatController::start(
+                    id,
+                    MockAdapter::new(MockScenario::default_offline()),
+                    workspace_dir,
+                )
+            });
+
+        let (chat, chat_error) = match chat_result {
+            Ok(controller) => (Some(controller), None),
+            Err(err) => (None, Some(err.to_string())),
+        };
+
+        let mut shell = Self {
+            state,
             ui_state: UiShellState::default(),
             theme: Theme::dark(),
             root_focus: cx.focus_handle(),
             composer_focus: cx.focus_handle().tab_stop(true),
             workspace_group_focus: cx.focus_handle().tab_stop(true),
             system_group_focus: cx.focus_handle().tab_stop(true),
+            chat,
+            chat_error,
+            recoverable_errors: Vec::new(),
+            tick_task: None,
+        };
+        shell.start_tick_loop(cx);
+        shell
+    }
+
+    fn is_chat_busy(&self) -> bool {
+        self.chat.as_ref().is_some_and(ChatController::is_busy)
+    }
+
+    fn clear_transient_chat_error(&mut self) {
+        if self.chat.is_some() {
+            self.chat_error = None;
         }
+    }
+
+    pub fn clear_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.clear_draft();
+        self.clear_transient_chat_error();
+        self.composer_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn send_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat.as_mut() else {
+            self.chat_error = Some("Mock chat session is not active.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let prompt = self.state.conversation_draft().to_string();
+        match chat.send(&prompt) {
+            Ok(()) => {
+                self.state.clear_draft();
+                self.chat_error = None;
+                self.recoverable_errors.clear();
+                self.start_tick_loop(cx);
+            }
+            Err(err) => {
+                self.chat_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_tick_loop(&mut self, cx: &mut Context<Self>) {
+        drop(self.tick_task.take());
+        if !self.is_chat_busy() {
+            return;
+        }
+
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHAT_TICK_INTERVAL).await;
+                let keep_going = this.update(cx, |shell, cx| shell.tick_chat(cx));
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        });
+        self.tick_task = Some(task);
+    }
+
+    fn tick_chat(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(chat) = self.chat.as_mut() else {
+            return false;
+        };
+        if !chat.is_busy() {
+            return false;
+        }
+
+        let keep_going = match chat.tick() {
+            Ok(report) => {
+                self.recoverable_errors.extend(report.recoverable_errors);
+                chat.is_busy()
+            }
+            Err(err) => {
+                self.chat_error = Some(err.to_string());
+                false
+            }
+        };
+        cx.notify();
+        keep_going
     }
 
     fn group_focus(&self, group: NavGroupId) -> &FocusHandle {
@@ -116,21 +230,24 @@ impl PondShell {
         if key == "enter" {
             if mods.shift {
                 self.state.append_newline();
+                self.clear_transient_chat_error();
+                cx.notify();
             } else {
-                self.state.attempt_send_draft();
+                self.send_draft(cx);
             }
-            cx.notify();
             return;
         }
 
         if key == "backspace" {
             self.state.backspace_draft();
+            self.clear_transient_chat_error();
             cx.notify();
             return;
         }
 
         if let Some(ch) = &event.keystroke.key_char {
             self.state.append_draft(ch);
+            self.clear_transient_chat_error();
             cx.notify();
         }
     }
@@ -299,14 +416,28 @@ impl PondShell {
             Route::Overview => {
                 overview::render_overview(&self.state, &theme, cx).into_any_element()
             }
-            Route::Conversation => conversation::render_conversation(
-                &self.state,
-                &theme,
-                &self.composer_focus,
-                window,
-                cx,
-            )
-            .into_any_element(),
+            Route::Conversation => {
+                let chat_snapshot = ChatViewSnapshot {
+                    messages: self.chat.as_ref().map_or(&[], ChatController::messages),
+                    streaming_text: self
+                        .chat
+                        .as_ref()
+                        .map_or("", ChatController::streaming_text),
+                    phase: self.chat.as_ref().map(ChatController::phase),
+                    is_busy: self.is_chat_busy(),
+                    error: self.chat_error.as_deref(),
+                    recoverable_errors: &self.recoverable_errors,
+                };
+                conversation::render_conversation(
+                    &self.state,
+                    chat_snapshot,
+                    &theme,
+                    &self.composer_focus,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            }
             Route::Settings => settings::render_settings(&self.state, &theme).into_any_element(),
         };
 
