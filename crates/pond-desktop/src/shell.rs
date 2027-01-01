@@ -6,7 +6,8 @@ use gpui::{
     Render, Role, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
 use pond_core::{
-    AppState, ChatController, CoordinatorError, MockAdapter, MockScenario, Route, SessionId,
+    AgentStatus, AppState, ChatController, CoordinatorError, MockAdapter, MockScenario, Route,
+    SessionId,
 };
 
 use crate::components::pond_mark_badge;
@@ -47,7 +48,7 @@ pub struct PondShell {
 
 impl PondShell {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let state = AppState::default();
+        let mut state = AppState::default();
         let workspace_dir = state.workspace_dir().map(Path::to_path_buf);
         let chat_result = SessionId::new("local-1")
             .map_err(CoordinatorError::from)
@@ -60,7 +61,10 @@ impl PondShell {
             });
 
         let (chat, chat_error) = match chat_result {
-            Ok(controller) => (Some(controller), None),
+            Ok(controller) => {
+                state.set_agent_status(AgentStatus::MockSimulated);
+                (Some(controller), None)
+            }
             Err(err) => (None, Some(err.to_string())),
         };
 
