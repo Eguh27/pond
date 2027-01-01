@@ -191,6 +191,57 @@ pub trait AgentAdapter {
     fn shutdown_session(&mut self, handle: &AdapterHandle) -> Result<(), AdapterError>;
 }
 
+impl AgentAdapter for Box<dyn AgentAdapter> {
+    fn engine_mode(&self) -> EngineMode {
+        (**self).engine_mode()
+    }
+
+    fn info(&self) -> AdapterInfo {
+        (**self).info()
+    }
+
+    fn start_session(
+        &mut self,
+        session_id: SessionId,
+        workspace_dir: Option<PathBuf>,
+    ) -> Result<AdapterHandle, AdapterError> {
+        (**self).start_session(session_id, workspace_dir)
+    }
+
+    fn submit_prompt(
+        &mut self,
+        handle: &AdapterHandle,
+        prompt: String,
+    ) -> Result<(), AdapterError> {
+        (**self).submit_prompt(handle, prompt)
+    }
+
+    fn resolve_permission(
+        &mut self,
+        handle: &AdapterHandle,
+        request_id: String,
+        decision: PermissionDecision,
+    ) -> Result<(), AdapterError> {
+        (**self).resolve_permission(handle, request_id, decision)
+    }
+
+    fn request_cancel(&mut self, handle: &AdapterHandle) -> Result<(), AdapterError> {
+        (**self).request_cancel(handle)
+    }
+
+    fn poll_events(
+        &mut self,
+        handle: &AdapterHandle,
+        max_events: usize,
+    ) -> Result<Vec<AdapterEvent>, AdapterError> {
+        (**self).poll_events(handle, max_events)
+    }
+
+    fn shutdown_session(&mut self, handle: &AdapterHandle) -> Result<(), AdapterError> {
+        (**self).shutdown_session(handle)
+    }
+}
+
 /// Explicit engine-selection gate for Slice 4.
 ///
 /// Returns `Ok(())` only when `EngineMode::Mock` is explicitly selected.

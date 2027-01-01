@@ -3,6 +3,7 @@ mod chat;
 mod config;
 mod config_store;
 mod coordinator;
+mod goose_acp;
 mod mock_adapter;
 mod route;
 mod session;
@@ -21,6 +22,7 @@ pub use config_store::{ConfigLoadOutcome, ConfigSaveOutcome, load_config, save_c
 pub use coordinator::{
     CoordinatorError, MAX_DRAIN_STEPS, SessionCoordinator, StepReport, StepStatus,
 };
+pub use goose_acp::{GooseAcpAdapter, GooseAcpConfig};
 pub use mock_adapter::{MAX_MOCK_QUEUE_EVENTS, MockAdapter, MockScenario, MockTurnScript};
 pub use route::Route;
 pub use session::{ReduceOutcome, Session};
