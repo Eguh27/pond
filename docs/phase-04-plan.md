@@ -1,6 +1,6 @@
 # Pond — Phase 04 Implementation Plan (Boundaries Only)
 
-**Status:** Phase 04 — In Progress (Slices 1, 1.2, 2, and 3 merged on `main`; Slice 4 implemented on `phase-04/slice-04-agent-adapter` pending human review; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 5–7 not started)
+**Status:** Phase 04 — In Progress (Slices 1, 1.2, 2, 3, and 4 merged on `main`; two-panel navigation and reusable widget architecture documented in [ui-architecture.md](ui-architecture.md) via `ADR-008`/`ADR-009`; Windows, macOS, AT-SPI2/Orca, and automated pointer-click verification remain open; Slices 5–7 not started)
 
 Small, dependency-conscious implementation plan translating [architecture-decisions.md](architecture-decisions.md), [tool-integration.md](tool-integration.md), and [minimal-prototype-spec.md](minimal-prototype-spec.md) into a clean, TDD-backed vertical slice. **Do not copy spike code wholesale into production** without review, conformance to [engineering-rules.md](engineering-rules.md), and automated tests.
 
@@ -10,7 +10,7 @@ To keep pure-Rust Core TDD fast and avoid recompiling GPUI's `442` active Linux 
 
 - Workspace root `rust-toolchain.toml` (`channel = "1.100.0"`, `rustfmt`, `clippy`) so repository-root `cargo` commands select `1.100.0` automatically.
 - `crates/pond-core/` — GPUI-free domain library: app state, session lifecycle, config, local file persistence, `AgentEngine` contract, `MockEngineAdapter`, `GooseAcpAdapter`, external tool registry.
-- `crates/pond-desktop/` — Thin GPUI shell: neutral design tokens, views (`Overview`, `Conversation`, `Settings`), execution-context bar, permission prompt modal/panel, event-loop wiring.
+- `crates/pond-desktop/` — Thin GPUI two-panel shell (`ADR-008`, `ADR-009`, [ui-architecture.md](ui-architecture.md)): centralized design tokens, reusable primitives and page-decoupled widgets, collapsible sidebar navigation groups, adaptive views (`Overview`, `Conversation`, `Settings`), execution-context bar, and contextual overlay/dialog host (no permanent third panel).
 
 **Expected direct dependencies (justify any addition before adding):**
 - `pond-core`: `agent-client-protocol` (pinned compatible v5.x), `tokio` (minimal features: `rt-multi-thread`, `macros`, `sync`, `time`, `process` only as needed), `serde`, plus one config/data format crate (`serde_json` or `toml` — keep to the minimum required).
@@ -45,7 +45,7 @@ Execute incrementally with TDD for `pond-core` and bounded verification at each 
 - Define Pond-owned `AgentEngine` trait, normalized commands/events, and typed errors (`NotFound`, `NotConfigured`, `PermissionDenied`, `Timeout`, `ProcessExited`, `ProtocolError`). Zero ACP or Goose imports in public signatures.
 - Implement deterministic offline `MockEngineAdapter` producing streamed thoughts, tool activity, one permission prompt (`Approve`/`Deny`), and cancellable turns.
 - **Done when:** End-to-end session tests pass offline using only `MockEngineAdapter`.
-- **Implementation note:** Implemented on `phase-04/slice-04-agent-adapter` with zero new dependencies as synchronous `AgentAdapter`, opaque `AdapterHandle`, typed `AdapterEvent`/`AdapterError`, explicit `ensure_mock_engine_selected` gate (no silent fallback from `Goose` to `Mock`), deterministic `MockAdapter` (`MockScenario` covering all 10 scenarios), and bounded `SessionCoordinator` (`MAX_EVENT_BATCH = 128`, `MAX_DRAIN_STEPS = 16`). See [agent-adapter.md](agent-adapter.md). Goose/ACP subprocess integration remains deferred to Slice 5; desktop wiring remains deferred to Slice 6.
+- **Implementation note:** Merged into `main` (`1f0db98`) with zero new dependencies as synchronous `AgentAdapter`, opaque `AdapterHandle`, generation-tagged `AdapterEvent`, typed `AdapterError` (including `QueueLimitExceeded`), explicit `ensure_mock_engine_selected` gate (no silent fallback from `Goose` to `Mock`), deterministic `MockAdapter` (`MAX_MOCK_QUEUE_EVENTS = 512`, covering 11 scenario patterns), and bounded `SessionCoordinator` (`MAX_EVENT_BATCH = 128`, `MAX_DRAIN_STEPS = 16`, `StepReport`/`StepStatus`, fault latch). See [agent-adapter.md](agent-adapter.md). Goose/ACP subprocess integration remains deferred to Slice 5; desktop wiring remains deferred to Slice 6.
 
 ### Slice 5 — ACP Subprocess Communication (`GooseAcpAdapter` in `pond-core`)
 - Implement `AgentEngine` for `goose acp` over `stdio` behind `agent-client-protocol`.
@@ -56,14 +56,15 @@ Execute incrementally with TDD for `pond-core` and bounded verification at each 
 - **Done when:** Synthetic ACP v1 test suite (streaming, `AllowOnce`/`Deny`, `session/cancel`, missing binary, abrupt exit) passes in `cargo test` plus live `goose initialize` check when `goose` is installed.
 
 ### Slice 6 — Permission & Execution-Context Presentation (`pond-desktop`)
-- Add persistent execution-context bar displaying active engine/mode (clearly labeling **Mock Engine** vs. live **Goose**), exact `cwd`, active integration count, and explicit **"Host Environment — No Sandbox"** notice.
-- Render blocking `Approve`/`Deny` prompt showing tool name, `origin`, raw inputs, and execution context. Never default to auto-approve.
-- Render honest `NotFound`, `NotConfigured`, `ProcessExited`, and `PermissionDenied` banners without crashing or silently switching to `Mock`.
+- Follow [ui-architecture.md](ui-architecture.md) (`ADR-008`, `ADR-009`) two-panel layout and suggested UI implementation sequence (no permanent third panel): independently collapsible sidebar groups, shared page layouts, and page-decoupled reusable widgets.
+- Add reusable `ExecutionContextBar` displaying active engine/mode (clearly labeling **Mock Engine** vs. live **Goose**), exact `cwd`, active integration count, and explicit **"Host Environment — No Sandbox"** notice.
+- Render blocking `Approve`/`Deny` prompt as a contextual overlay/dialog showing tool name, `origin`, raw inputs, and execution context (`Escape` dismissal only where safe; focus restoration). Never default to auto-approve.
+- Render reusable honest `NotFound`, `NotConfigured`, `ProcessExited`, and `PermissionDenied` banners without crashing or silently switching to `Mock`.
 - **Done when:** Manual interactive walkthrough verifies every state in [minimal-prototype-spec.md](minimal-prototype-spec.md) Section 4.
 
 ### Slice 7 — External Tool Integration Boundaries (`pond-core` + `pond-desktop`)
 - Implement read-only tool registry probing configured paths / known user locations / `PATH` with short timeouts ([tool-integration.md](tool-integration.md)).
-- Display capability metadata, status, and actionable manual setup guidance in *Overview* / *Settings*.
+- Display capability metadata, status, and actionable manual setup guidance in *Overview* / *Settings* reusing shared status/metadata widgets (optional dismissible inspector overlay/drawer only where extended detail warrants it; no permanent third panel).
 - Pass only explicitly enabled, user-approved `mcpServers` entries into ACP `session/new`.
 - Verify zero default generic/unrestricted shell executor, zero silent installations, and zero silent execution fallbacks.
 - **Done when:** Unit tests verify missing/available/misconfigured detection and approved-only MCP pass-through.

@@ -37,7 +37,9 @@ When guidance conflicts across instructions, project docs, or external skills, r
 
 - Design native-first for operational utility: prioritize scanability, clarity, and low interaction friction over decorative web or marketing flair.
 - Define a three-tier design token system (primitive → semantic → component) translated into native theme structures; avoid raw ad-hoc values in components.
-- Build reusable UI components with explicit state coverage: empty (first use, no results, cleared), loading and refresh, partial failure, recoverable and permission errors, and confirmation or undo for destructive actions.
+- Build Pond as a Linear-inspired two-panel desktop shell (left sidebar with independently collapsible navigation groups + adaptive main content panel; no permanent third panel). Present additional detail via contextual overlays, dialogs, or optional dismissible inspectors ([ui-architecture.md](ui-architecture.md), `ADR-008`).
+- Build reusable, page-decoupled UI primitives and composable widgets driven by explicit data contracts and shared design tokens; avoid duplicating equivalent UI behavior, while extracting abstractions only when backed by real reuse or a clear domain-contract boundary (`ADR-009`).
+- Ensure reusable UI components provide explicit state coverage: empty (first use, no results, cleared), loading and refresh, partial failure, recoverable and permission errors, and confirmation or undo for destructive actions.
 - Keep visual noise minimal. Avoid unmotivated gradients, glowing indicators, nested card clutter, badge spam, and decorative animation.
 - Establish clear visual and typographic hierarchy with accessible contrast (target WCAG AA: 4.5:1 for body text, 3:1 for UI boundaries and focus indicators).
 - Design for keyboard-first accessibility: logical tab order, visible focus indicators, roving focus inside composite widgets, `Escape` to dismiss, and focus restoration when dialogs close.

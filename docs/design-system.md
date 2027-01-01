@@ -2,7 +2,7 @@
 
 **Status:** Phase 04 Slice 1.2 — Native Desktop Visual Foundation
 
-Single source of truth for Pond's GPUI design tokens lives in [crates/pond-desktop/src/theme.rs](../crates/pond-desktop/src/theme.rs) and bundled outline SVG icons live in [crates/pond-desktop/src/icons.rs](../crates/pond-desktop/src/icons.rs).
+Single source of truth for Pond's GPUI design tokens lives in [crates/pond-desktop/src/theme.rs](../crates/pond-desktop/src/theme.rs) and bundled outline SVG icons live in [crates/pond-desktop/src/icons.rs](../crates/pond-desktop/src/icons.rs). For two-panel navigation rules, collapsible sidebar groups, contextual overlays/inspectors, reusable component/widget layering, and design-system governance, see [ui-architecture.md](ui-architecture.md) (`ADR-008`, `ADR-009`).
 
 ## 1. Color Palette (Graphite Dark + Muted Violet)
 
@@ -44,6 +44,8 @@ Contrast invariants are verified automatically by unit tests in `crates/pond-des
 - **Typography (native system sans + `monospace` fallback, zero font downloads):** Hero `28 px` / 600, Page title `24 px` / 600, Section `16 px` / 600, Card title `15 px` / 600, Body/Nav/Button `14 px` (line height `21 px`), Code `13 px` monospace, Caption `12 px`, Eyebrow/Shortcut `11 px`.
 
 ## 3. Components (`crates/pond-desktop/src/components.rs`)
+
+Current Slice 1.2 shared primitives (future page-decoupled widget extraction and contextual overlay host follow [ui-architecture.md](ui-architecture.md)):
 
 - **Primary button:** `#8B7CF6` / `#A397FF` hover / `#7A6BE6` pressed, `#101114` foreground, `36 px` (large `44 px`), `8 px` radius, reserved `2 px` border (`#FFFFFF` on `focus_visible`, zero layout shift).
 - **Secondary button:** `#22242C` / `#292B35` hover / `#30323D` pressed, `#626679` border, `#F1F2F5` text, `36 px`, `8 px` radius, `#A99DFF` focus border.

@@ -17,9 +17,9 @@ Prove Pond's minimal native architecture end-to-end:
 | Candidate Item | Decision | Rationale & Concrete Boundary |
 | --- | --- | --- |
 | Native application window | **Include** | Standalone GPUI window (`ADR-001`) with explicit `WindowOptions.app_id` (fixes Spike A empty Wayland `app_id`), resizing, and non-blocking UI loop. |
-| Minimal navigation | **Include** | Three views only: *Overview*, *Conversation*, *Settings*. Preserves state across route changes. |
+| Minimal navigation | **Include** | Linear-inspired two-panel shell (bounded left sidebar with independently collapsible navigation groups + adaptive main content panel; **no permanent third panel**). Organizes the three MVP views (*Overview*, *Conversation*, *Settings*) and preserves state across route changes and group collapse ([ui-architecture.md](ui-architecture.md), `ADR-008`). |
 | Workspace & execution context overview | **Include** | Shows active workspace `cwd`, active engine mode/version, detected external tools summary, and explicit **"Host Environment — No Sandbox"** notice. |
-| One conversation surface | **Include** | Single active session: non-blocking prompt send, streaming text/thought/tool activity, cancel button, and blocking human `Approve`/`Deny` permission prompt. |
+| One conversation surface | **Include** | Single active session: non-blocking prompt send, streaming text/thought/tool activity, cancel button, and blocking human `Approve`/`Deny` permission prompt rendered as a contextual overlay/dialog (no permanent third panel). |
 | Basic engine status | **Include** | Separates `Mock` (explicitly selected), `Goose Ready` (`initialize` + configured provider), `Goose Missing` (`NotFound`), and `Provider Unconfigured` (`GOOSE_PROVIDER` missing). |
 | External tool integration metadata | **Include** | Read-only availability detection for supported executables/user-configured MCP entries, actionable missing-dependency guidance, and pass-through of approved `mcpServers` to ACP `session/new`. |
 | Simple configuration | **Include** | Non-secret TOML/JSON config (explicit engine mode, binary path override, workspace `cwd`, enabled integrations). Never stores API keys or tokens. |

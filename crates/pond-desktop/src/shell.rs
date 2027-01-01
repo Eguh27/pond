@@ -5,8 +5,10 @@ use gpui::{
 use pond_core::{AppState, Route};
 
 use crate::components::pond_mark_badge;
-use crate::icons::{Icon, render_icon};
-use crate::theme::{FONT_BODY, FONT_CAPTION, FONT_CARD_TITLE, FONT_META, SIDEBAR_WIDTH, Theme};
+use crate::icons::Icon;
+use crate::navigation::{nav_group, nav_item};
+use crate::theme::{FONT_CAPTION, FONT_CARD_TITLE, FONT_META, SIDEBAR_WIDTH, Theme};
+use crate::ui_state::{NavGroupId, UiShellState};
 use crate::views::{conversation, overview, settings};
 
 actions!(
@@ -23,19 +25,63 @@ actions!(
 
 pub struct PondShell {
     pub state: AppState,
+    pub ui_state: UiShellState,
     pub theme: Theme,
     pub root_focus: FocusHandle,
     pub composer_focus: FocusHandle,
+    workspace_group_focus: FocusHandle,
+    system_group_focus: FocusHandle,
 }
 
 impl PondShell {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             state: AppState::default(),
+            ui_state: UiShellState::default(),
             theme: Theme::dark(),
             root_focus: cx.focus_handle(),
             composer_focus: cx.focus_handle().tab_stop(true),
+            workspace_group_focus: cx.focus_handle().tab_stop(true),
+            system_group_focus: cx.focus_handle().tab_stop(true),
         }
+    }
+
+    fn group_focus(&self, group: NavGroupId) -> &FocusHandle {
+        match group {
+            NavGroupId::Workspace => &self.workspace_group_focus,
+            NavGroupId::System => &self.system_group_focus,
+        }
+    }
+
+    pub fn set_nav_group_expanded(
+        &mut self,
+        group: NavGroupId,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ui_state.set_group_expanded(group, expanded) {
+            return;
+        }
+        // Keep focus on the disclosure header when collapsing so hiding a
+        // focused child route item never strands keyboard shortcuts.
+        if !expanded {
+            self.group_focus(group).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_nav_group(
+        &mut self,
+        group: NavGroupId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let expanded = self.ui_state.toggle_group(group);
+        if !expanded {
+            self.group_focus(group).focus(window, cx);
+        }
+        cx.notify();
     }
 
     pub fn navigate_to(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,90 +149,55 @@ impl PondShell {
         let execution_label = self.state.execution_mode().label();
         let agent_label = self.state.agent_status().label();
 
-        let mut nav_items = div().flex().flex_col().gap(px(theme.space_1));
-        for route in Route::ALL {
-            let is_active = active_route == route;
-            let bg = if is_active {
-                theme.accent_selection
-            } else {
-                theme.transparent
-            };
-            let text_color = if is_active {
-                theme.nav_active_text
-            } else {
-                theme.text_secondary
-            };
-            let icon_color = if is_active {
-                theme.text_accent
-            } else {
-                theme.text_secondary
-            };
-            let hover_bg = if is_active {
-                theme.accent_selection
-            } else {
-                theme.surface_hover
-            };
-            let pressed_bg = theme.surface_pressed;
-            let hover_fg = if is_active {
-                theme.nav_active_text
-            } else {
-                theme.text_primary
-            };
-            let focus_border = theme.focus_ring;
+        let mut nav_groups = div().flex().flex_col().gap(px(theme.space_4));
+        for group in NavGroupId::ALL {
+            let is_expanded = self.ui_state.is_group_expanded(group);
+            let collapsed_active_label = self
+                .ui_state
+                .active_route_in_collapsed_group(group, active_route)
+                .map(Route::label);
 
-            nav_items = nav_items.child(
-                div()
-                    .id(route.id())
-                    .focusable()
-                    .tab_stop(true)
-                    .role(Role::Button)
-                    .aria_label(route.label())
-                    .w_full()
-                    .h(px(38.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(theme.space_2))
-                    .px(px(theme.space_3))
-                    .rounded(px(theme.radius_md))
-                    .border_2()
-                    .border_color(theme.transparent)
-                    .bg(bg)
-                    .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-                    .active(move |style| style.bg(pressed_bg))
-                    .focus_visible(move |style| style.border_color(focus_border))
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(theme.space_2))
-                            .child(render_icon(Self::route_icon(route), 18.0, icon_color))
-                            .child(
-                                div()
-                                    .text_size(px(FONT_BODY))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(text_color)
-                                    .child(route.label()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(FONT_META))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_active {
-                                theme.text_accent
-                            } else {
-                                theme.text_muted
-                            })
-                            .child(route.shortcut_hint()),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.navigate_to(route, window, cx);
-                    })),
-            );
+            let items = if is_expanded {
+                group
+                    .routes()
+                    .iter()
+                    .map(|&route| {
+                        nav_item(
+                            route.id(),
+                            route.label(),
+                            route.shortcut_hint(),
+                            Self::route_icon(route),
+                            active_route == route,
+                            &theme,
+                            cx.listener(move |this, _, window, cx| {
+                                this.navigate_to(route, window, cx);
+                            }),
+                        )
+                        .into_any_element()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            let shell_entity = cx.entity().downgrade();
+            nav_groups = nav_groups.child(nav_group(
+                group.id(),
+                group.label(),
+                is_expanded,
+                collapsed_active_label,
+                self.group_focus(group),
+                &theme,
+                cx.listener(move |this, _, window, cx| {
+                    this.toggle_nav_group(group, window, cx);
+                }),
+                move |expanded, window, cx| {
+                    let _ = shell_entity.update(cx, |this, cx| {
+                        this.set_nav_group_expanded(group, expanded, window, cx);
+                    });
+                },
+                items,
+            ));
         }
 
         div()
@@ -201,6 +212,10 @@ impl PondShell {
             .border_color(theme.border_subtle)
             .child(
                 div()
+                    .id("sidebar-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(theme.space_5))
@@ -236,11 +251,12 @@ impl PondShell {
                             .id("primary-nav")
                             .role(Role::Navigation)
                             .aria_label("Primary navigation")
-                            .child(nav_items),
+                            .child(nav_groups),
                     ),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .p(px(theme.space_4))
                     .border_t_1()
                     .border_color(theme.border_subtle)

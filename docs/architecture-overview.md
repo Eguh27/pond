@@ -37,8 +37,8 @@ flowchart TD
 
 | Component | Responsibility | Why It Exists |
 | --- | --- | --- |
-| **Presentation layer** | Native GPUI views (`Overview`, `Conversation`, `Settings`), neutral design tokens, keyboard focus, AccessKit roles, persistent **execution-context bar**. | Standalone native desktop window (`ADR-001`) with visible host-execution state. |
-| **UI state** | Active route, draft input, scroll position, transient errors, pending approval dialog state. | Separates high-frequency rendering state from domain orchestration. |
+| **Presentation layer** | Native GPUI two-panel shell (bounded sidebar with independently collapsible groups + adaptive main content panel; no permanent third panel), contextual overlays/dialogs/optional inspectors, reusable page-decoupled widgets, neutral design tokens, keyboard focus, AccessKit roles, and persistent **execution-context bar** ([ui-architecture.md](ui-architecture.md), `ADR-008`, `ADR-009`). | Standalone native desktop window (`ADR-001`) with visible host-execution state and reusable UI. |
+| **UI state** | Active route, sidebar group collapse flags, draft input, scroll position, active overlay/inspector state, transient errors, pending approval dialog state. | Separates high-frequency/ephemeral UI state from domain orchestration. |
 | **Application core** | Sessions, turn lifecycle, permission gating, event routing, availability classification. | Pure-Rust, GPUI-independent domain layer testable without opening a window (`ADR-003`). |
 | **External tool registry** | Read-only discovery, capability metadata, user-configured integration/MCP list, missing-dependency diagnostics. | Tracks host and engine integrations cleanly without duplicating tool execution ([tool-integration.md](tool-integration.md), `ADR-005`). |
 | **AgentEngine adapter** | Pond-owned contract normalizing engine protocols into Pond events and typed errors. | Isolates Core/UI from ACP SDK churn (`v2.2.0` vs. `v5.10.0`) and Goose specifics (`ADR-002`). |
@@ -93,3 +93,5 @@ All formal ADRs live in [architecture-decisions.md](architecture-decisions.md) a
 | **ADR-005** | External tool integration and tool-calling responsibility boundaries | Accepted (MVP boundary) |
 | **ADR-006** | Lua scripting and UI integration deferred | Deferred (post-MVP candidate; Lua UI widgets rejected for MVP) |
 | **ADR-007** | Configuration and permission boundaries | Accepted (MVP baseline) |
+| **ADR-008** | Linear-inspired two-panel navigation and contextual overlays | Accepted (UI architecture direction; no permanent third panel) |
+| **ADR-009** | Reusable component and widget architecture | Accepted (UI architecture direction; practical reuse) |

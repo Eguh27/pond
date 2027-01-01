@@ -18,7 +18,8 @@ This document defines the scope, product philosophy, architectural direction, pl
 - **Modular agent orchestration:** Keep orchestration boundaries clear so capabilities can be validated and evolved incrementally without monolithic coupling.
 - **Engine independence:** Isolate agent runtimes behind an adapter contract so engines remain replaceable.
 - **Native-first experience:** Prioritize a standalone native window, responsive interaction, and resource efficiency over browser-based shells.
-- **Reusable capabilities:** Reuse existing sources of truth (such as the user's Obsidian vault skill collections) instead of duplicating them into Pond-specific copies.
+- **Reusable capabilities:** Reuse existing sources of truth (such as the user's Obsidian vault skill collections) instead of duplicating them into Pond-specific copies, and design shared UI primitives and widgets for practical reuse across views without premature abstraction ([ui-architecture.md](ui-architecture.md), `ADR-009`).
+- **Focused two-panel workspace:** Use a Linear-inspired two-panel interface (left sidebar with independently collapsible navigation groups + adaptive main content panel; no permanent third panel), surfacing additional detail via contextual overlays, dialogs, or optional dismissible inspectors (`ADR-008`).
 - **Human-controlled permissions:** Require explicit boundaries and user approval for sensitive actions, tool access, and external integrations. **Application-level permissions are user-consent controls and do not constitute OS-level isolation.**
 - **Transparent execution:** Surface execution progress, tool usage, state transitions, and failures clearly rather than hiding agent behavior.
 - **Minimal operational complexity:** Prefer simple, explicit components and justified dependencies over heavyweight infrastructure.
@@ -60,7 +61,7 @@ The following capabilities are explicitly excluded from or deferred beyond the i
 
 Pond separates presentation, core orchestration, and external integrations so core behavior stays independent of any single UI toolkit, engine, or tool provider.
 
-- **Pond Desktop:** Standalone native application shell responsible for windowing, layout, user interaction, execution-context display, permission prompts, and rendering execution state. Contains no core orchestration logic.
+- **Pond Desktop:** Standalone native two-panel application shell (`ADR-001`, `ADR-008`, `ADR-009`, [ui-architecture.md](ui-architecture.md)) responsible for windowing, collapsible sidebar navigation groups, adaptive main content panel, contextual overlays/dialogs/optional inspectors (no permanent third panel), reusable page-decoupled widgets, execution-context display, permission prompts, and rendering execution state. Contains no core orchestration logic.
 - **Pond Core:** Single-process, GPUI-independent domain layer handling sessions, permission gating, lifecycle coordination, tool registry state, and execution events. Designed to be tested independently of the desktop UI.
 - **Agent Engine Adapters:** Replaceable boundary translating between Pond Core and concrete agent engines (`GooseAcpAdapter` candidate and offline `MockEngineAdapter`).
 - **External Tool Registry:** Read-only discovery, capability metadata, and user-configured integration/MCP visibility without duplicating tool execution ([tool-integration.md](tool-integration.md)).

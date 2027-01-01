@@ -27,6 +27,8 @@ cargo run -p pond-desktop
 - [External Tool Integration Boundaries](docs/tool-integration.md)
 - [Engineering Rules](docs/engineering-rules.md)
 - [Visual Design System](docs/design-system.md)
+- [UI & Widget Architecture](docs/ui-architecture.md)
+- [UI Implementation Gap Analysis](docs/ui-implementation-gap-analysis.md)
 - [Configuration & State Boundaries](docs/configuration.md)
 - [Session Lifecycle & Transcript Boundaries](docs/session-transcript.md)
 - [Agent Adapter Architecture](docs/agent-adapter.md)

@@ -129,13 +129,36 @@ All spike branches remain isolated and unmerged. Classifications use `GO`, `COND
 - **Consequences:** Predictable, inspectable configuration with no accidental credential commits and honest user consent boundaries; requires disciplined UI presentation of execution context and permissions.
 - **Reversal / Re-evaluation Conditions:** Platform-specific keyring gaps requiring an explicit, documented, opt-in credential helper without weakening default non-secret config rules.
 
+### ADR-008 — Linear-Inspired Two-Panel Navigation and Contextual Overlays
+
+- **Status:** Accepted (UI Architecture Direction — Documentation Specification; Not Yet Implemented Beyond Slice 1.2 Baseline)
+- **Context:** As Pond gains execution-context details, tool activity, permission prompts, and configuration metadata, adding a permanent third column would crowd minimum desktop viewports and fragment focus.
+- **Options Considered:**
+  1. Two-panel layout (left collapsible-group sidebar + adaptive main content panel) with contextual overlays, dialogs, and optional dismissible inspectors.
+  2. Permanent three-panel IDE-style layout (sidebar + main + fixed right inspector).
+- **Decision:** Adopt a Linear-inspired two-panel interface ([ui-architecture.md](ui-architecture.md)): a bounded left sidebar with independently collapsible navigation groups and an adaptive main content panel. Do **not** introduce a permanent third panel. Present blocking permission prompts, secondary details, and optional inspectors as contextual overlays, dialogs, or transient dismissible drawers with keyboard dismissal (`Escape` where safe) and focus restoration. Keep group collapse flags in `pond-desktop` UI state, not `pond-core`.
+- **Consequences:** Preserves horizontal space, readability at minimum window size, and Pond's calm minimalist character; requires an overlay/dialog host slot and disciplined focus management in `pond-desktop` (Slice 6+).
+- **Reversal / Re-evaluation Conditions:** Concrete, validated user workflows requiring simultaneous side-by-side persistent inspection that overlays or optional drawers cannot serve cleanly.
+
+### ADR-009 — Reusable Component and Widget Architecture
+
+- **Status:** Accepted (UI Architecture Direction — Documentation Specification)
+- **Context:** Without explicit boundaries, desktop views accumulate duplicated styling, inconsistent focus/error handling, and widgets tightly coupled to their first page.
+- **Options Considered:**
+  1. Five-layer unidirectional UI architecture (Tokens/Assets → Shared Primitives → Domain-Contract Widgets → Shared Layouts/Shell → Thin Page Composition Roots) using practical reuse thresholds.
+  2. Ad-hoc per-view rendering with copy-pasted components.
+  3. Generic plugin/widget registry framework.
+- **Decision:** Organize `crates/pond-desktop/` around practical, contract-driven reuse ([ui-architecture.md](ui-architecture.md)): centralized tokens (`theme.rs`) and inline icons (`icons.rs`), shared domain-agnostic primitives (`components.rs` / `components/`), page-decoupled reusable widgets driven by `pond-core` snapshots and callbacks (`widgets/` when extracted), shared two-panel layouts/shell (`shell.rs`), and thin view composition roots (`views/`). Avoid duplicated equivalent UI behavior while avoiding speculative abstractions lacking real reuse or a clear domain contract.
+- **Consequences:** Consistent visual quality, keyboard/accessibility behavior, and state coverage across pages without overengineering; keeps `pond-core` GPUI-free and leaves `ADR-001`–`ADR-007` unchanged.
+- **Reversal / Re-evaluation Conditions:** None expected for MVP; refine layer boundaries incrementally only when real implementation complexity warrants splitting modules.
+
 ---
 
 ## 3. Summary: Confirmed vs. Assumed vs. Deferred vs. Unresolved
 
 | Category | Items |
 | --- | --- |
-| **Confirmed MVP Decisions** | Single-process Rust Core independent of GPUI (`ADR-003`); host-environment execution with no sandbox/Docker in MVP (`ADR-004`); external tool detection/delegation with no duplicate MCP client, no default unrestricted shell runner, no silent install, no silent fallback (`ADR-005`); non-secret config + explicit human consent + honest host-execution framing (`ADR-007`). |
+| **Confirmed MVP Decisions** | Single-process Rust Core independent of GPUI (`ADR-003`); host-environment execution with no sandbox/Docker in MVP (`ADR-004`); external tool detection/delegation with no duplicate MCP client, no default unrestricted shell runner, no silent install, no silent fallback (`ADR-005`); non-secret config + explicit human consent + honest host-execution framing (`ADR-007`); Linear-inspired two-panel navigation with independently collapsible sidebar groups, no permanent third panel, and contextual overlays/inspectors (`ADR-008`); practical reusable component and page-decoupled widget architecture (`ADR-009`). |
 | **Conditional / Open Gates** | GPUI `0.3.0` + `rustc >= 1.100.0` (`ADR-001`: Linux `GO`, Windows 11 & live a11y `BLOCKED`); `AgentEngine` + `GooseAcpAdapter` (`ADR-002`: ACP v1 `initialize` `GO`, live Goose LLM streaming `BLOCKED`, Windows `stdio` `UNTESTED`). |
 | **Deferred Capabilities** | Lua scripting/config (`ADR-006`, Spike B); Docker/sandbox execution (preserved in Spike D); custom Pond-owned MCP client (`ADR-005`); runtime Obsidian skill loading; task scheduling & background daemon; Telegram channel; multi-agent orchestration; macOS verification; installer/code-signing distribution. |
 | **Unresolved Risks** | Tracked with mitigations and validation methods in [risk-register.md](risk-register.md) (notably host-execution exposure `R-06`, Windows & a11y verification `R-02`, GPUI pre-1.0 churn `R-01`, live LLM ACP behavior `R-04`, and external-tool consent `R-11`). |

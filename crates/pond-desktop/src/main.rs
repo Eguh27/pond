@@ -1,7 +1,9 @@
 mod components;
 mod icons;
+mod navigation;
 mod shell;
 mod theme;
+mod ui_state;
 mod views;
 
 use gpui::{
