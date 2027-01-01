@@ -40,7 +40,7 @@ Contrast invariants are verified automatically by unit tests in `crates/pond-des
 ## 2. Scales (Spacing, Radius, Typography)
 
 - **Spacing (4 px base):** `4`, `8`, `12`, `16`, `20`, `24`, `32` px (`space_1`..`space_8`). Sidebar width `240 px`; default page padding `24 px`; card padding `20 px`; max content width `780 px` (`800 px` composer).
-- **Radius:** `6 px` (`radius_sm` — badges, tooltips), `8 px` (`radius_md` — nav items, buttons, inset code box), `12 px` (`radius_lg` — cards, empty-state mark), `16 px` (`radius_xl` — composer), `9999 px` (`radius_full` — status dots). Send icon button uses `10 px`.
+- **Radius:** `6 px` (`radius_sm` — badges, tooltips), `8 px` (`radius_md` — nav items, buttons, send icon button, inset code box), `12 px` (`radius_lg` — cards, message bubbles, empty-state mark), `16 px` (`radius_xl` — composer), `9999 px` (`radius_full` — status dots).
 - **Typography (native system sans + `monospace` fallback, zero font downloads):** Hero `28 px` / 600, Page title `24 px` / 600, Section `16 px` / 600, Card title `15 px` / 600, Body/Nav/Button `14 px` (line height `21 px`), Code `13 px` monospace, Caption `12 px`, Eyebrow/Shortcut `11 px`.
 
 ## 3. Components (`crates/pond-desktop/src/components.rs`)
@@ -50,7 +50,7 @@ Current Slice 1.2 shared primitives (future page-decoupled widget extraction and
 - **Primary button:** `#8B7CF6` / `#A397FF` hover / `#7A6BE6` pressed, `#101114` foreground, `36 px` (large `44 px`), `8 px` radius, reserved `2 px` border (`#FFFFFF` on `focus_visible`, zero layout shift).
 - **Secondary button:** `#22242C` / `#292B35` hover / `#30323D` pressed, `#626679` border, `#F1F2F5` text, `36 px`, `8 px` radius, `#A99DFF` focus border.
 - **Ghost destructive button:** Transparent default, `#2D1B20` hover / `#392027` pressed, `#F17C87` hover foreground, `36 px`, `8 px` radius.
-- **Unavailable send icon button:** `36×36 px`, `10 px` radius, neutral `#22242C` styling with GPUI `.tooltip(...)` (never styled as an active primary CTA while disconnected).
+- **Send icon button (`send_button`):** `36×36 px`, `8 px` radius (`radius_md`), with GPUI `.tooltip(...)` in both states. Enabled state uses primary accent (`#8B7CF6` / `#A397FF` hover / `#7A6BE6` pressed, `#101114` icon, `#FFFFFF` focus ring); disabled state uses neutral `#22242C` surface, `#626679` border, and `#8B8E9F` icon without click action.
 - **Navigation item, `surface_card`, `pond_mark_badge`, `page_header`, `section_header`, `status_badge`, `info_row`, multiline composer.**
 
 ## 4. Icon Strategy

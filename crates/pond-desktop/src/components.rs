@@ -315,34 +315,26 @@ pub fn ghost_destructive_button(
         .child(label)
 }
 
-pub fn unavailable_send_button(
+pub fn send_button(
     id: &'static str,
+    enabled: bool,
     tooltip_label: &'static str,
     aria_label: &'static str,
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let tooltip_theme = *theme;
-    let hover_bg = theme.surface_hover;
-    let pressed_bg = theme.surface_pressed;
-    let focus_border = theme.focus_ring;
+    let hover_bg = theme.accent_hover;
+    let pressed_bg = theme.accent_pressed;
+    let focus_border = theme.focus_ring_on_accent;
 
-    div()
+    let mut button = div()
         .id(id)
-        .focusable()
-        .tab_stop(true)
         .role(Role::Button)
         .aria_label(aria_label)
         .size(px(36.0))
         .flex_shrink_0()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme.border_strong)
-        .bg(theme.surface_elevated)
-        .hover(move |style| style.bg(hover_bg))
-        .active(move |style| style.bg(pressed_bg))
-        .focus_visible(move |style| style.border_color(focus_border))
-        .cursor_pointer()
+        .rounded(px(theme.radius_md))
         .flex()
         .items_center()
         .justify_center()
@@ -352,7 +344,28 @@ pub fn unavailable_send_button(
                 theme: tooltip_theme,
             })
             .into()
-        })
-        .on_click(on_click)
-        .child(render_icon(Icon::ArrowUp, 16.0, theme.text_muted))
+        });
+
+    if enabled {
+        button = button
+            .focusable()
+            .tab_stop(true)
+            .border_2()
+            .border_color(theme.transparent)
+            .bg(theme.accent_primary)
+            .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(pressed_bg))
+            .focus_visible(move |style| style.border_color(focus_border))
+            .cursor_pointer()
+            .on_click(on_click)
+            .child(render_icon(Icon::ArrowUp, 16.0, theme.text_on_accent));
+    } else {
+        button = button
+            .border_1()
+            .border_color(theme.border_strong)
+            .bg(theme.surface_elevated)
+            .child(render_icon(Icon::ArrowUp, 16.0, theme.text_muted));
+    }
+
+    button
 }

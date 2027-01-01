@@ -28,7 +28,7 @@ impl Route {
     pub fn description(self) -> &'static str {
         match self {
             Route::Overview => "Workspace status and foundation overview.",
-            Route::Conversation => "No active session — connect an agent in a future slice.",
+            Route::Conversation => "Local conversation workspace with simulated offline responses.",
             Route::Settings => "Foundation details and planned configuration boundaries.",
         }
     }

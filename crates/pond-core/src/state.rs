@@ -10,20 +10,21 @@ const FALLBACK_WORKSPACE_LABEL: &str = "Workspace not set";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStatus {
     Disconnected,
+    MockSimulated,
 }
 
 impl AgentStatus {
     pub fn label(self) -> &'static str {
         match self {
-            AgentStatus::Disconnected => "No agent connected",
+            AgentStatus::Disconnected => "Disconnected",
+            AgentStatus::MockSimulated => "Mock (simulated)",
         }
     }
 
     pub fn detail(self) -> &'static str {
         match self {
-            AgentStatus::Disconnected => {
-                "Agent adapters are not connected in this foundation slice."
-            }
+            AgentStatus::Disconnected => "No agent adapter is currently active.",
+            AgentStatus::MockSimulated => "Mock adapter active (offline simulated responses).",
         }
     }
 }
@@ -79,7 +80,6 @@ pub struct AppState {
     agent_status: AgentStatus,
     execution_mode: ExecutionMode,
     conversation_draft: String,
-    send_notice_visible: bool,
 }
 
 impl Default for AppState {
@@ -102,7 +102,6 @@ impl AppState {
             agent_status: AgentStatus::Disconnected,
             execution_mode: ExecutionMode::HostEnvironment,
             conversation_draft: String::new(),
-            send_notice_visible: false,
         }
     }
 
@@ -127,7 +126,6 @@ impl AppState {
             agent_status: AgentStatus::Disconnected,
             execution_mode: ExecutionMode::HostEnvironment,
             conversation_draft: String::new(),
-            send_notice_visible: false,
         })
     }
 
@@ -200,6 +198,10 @@ impl AppState {
         self.agent_status
     }
 
+    pub fn set_agent_status(&mut self, status: AgentStatus) {
+        self.agent_status = status;
+    }
+
     pub fn execution_mode(&self) -> ExecutionMode {
         self.execution_mode
     }
@@ -222,13 +224,8 @@ impl AppState {
         !self.conversation_draft.is_empty()
     }
 
-    pub fn send_notice_visible(&self) -> bool {
-        self.send_notice_visible
-    }
-
     pub fn append_draft(&mut self, text: &str) {
         let mut current_chars = self.conversation_draft.chars().count();
-        let mut changed = false;
 
         for ch in text.chars() {
             if current_chars >= MAX_DRAFT_CHARS {
@@ -239,11 +236,6 @@ impl AppState {
             }
             self.conversation_draft.push(ch);
             current_chars += 1;
-            changed = true;
-        }
-
-        if changed {
-            self.send_notice_visible = false;
         }
     }
 
@@ -252,23 +244,11 @@ impl AppState {
     }
 
     pub fn backspace_draft(&mut self) {
-        if self.conversation_draft.pop().is_some() {
-            self.send_notice_visible = false;
-        }
+        self.conversation_draft.pop();
     }
 
     pub fn clear_draft(&mut self) {
         self.conversation_draft.clear();
-        self.send_notice_visible = false;
-    }
-
-    /// Always returns `false` while no agent is connected. Keeps the draft intact
-    /// and surfaces an honest notice when the user attempts to submit text.
-    pub fn attempt_send_draft(&mut self) -> bool {
-        if !self.conversation_draft.trim().is_empty() {
-            self.send_notice_visible = true;
-        }
-        false
     }
 }
 
@@ -302,7 +282,6 @@ mod tests {
         );
         assert_eq!(state.workspace_label(), "/tmp/example-workspace");
         assert!(!state.has_draft());
-        assert!(!state.send_notice_visible());
     }
 
     #[test]
@@ -328,7 +307,6 @@ mod tests {
         // Runtime mutations must not leak into persistent config.
         state.navigate(Route::Conversation);
         state.append_draft("transient draft");
-        state.attempt_send_draft();
         assert_eq!(state.config(), &cfg);
         assert_eq!(state.config().workspace_dir, None);
 
@@ -434,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn draft_supports_multiline_newlines_and_rejects_blank_send() {
+    fn draft_supports_multiline_newlines_and_editing() {
         let mut state = AppState::new(None);
         state.append_draft("line 1");
         state.append_newline();
@@ -444,12 +422,6 @@ mod tests {
         state.backspace_draft();
         state.append_draft("3");
         assert_eq!(state.conversation_draft(), "line 1\nline 3");
-
-        state.clear_draft();
-        state.append_newline();
-        state.append_draft("   ");
-        assert!(!state.attempt_send_draft());
-        assert!(!state.send_notice_visible());
     }
 
     #[test]
@@ -461,23 +433,21 @@ mod tests {
     }
 
     #[test]
-    fn attempt_send_never_fakes_response_and_preserves_draft() {
+    fn set_agent_status_updates_state_and_execution_context() {
         let mut state = AppState::new(None);
-        assert!(!state.attempt_send_draft());
-        assert!(!state.send_notice_visible());
-
-        state.append_draft("   ");
-        assert!(!state.attempt_send_draft());
-        assert!(!state.send_notice_visible());
-
-        state.clear_draft();
-        state.append_draft("hello");
-        assert!(!state.attempt_send_draft());
-        assert!(state.send_notice_visible());
-        assert_eq!(state.conversation_draft(), "hello");
         assert_eq!(state.agent_status(), AgentStatus::Disconnected);
+        assert_eq!(state.agent_status().label(), "Disconnected");
 
-        state.backspace_draft();
-        assert!(!state.send_notice_visible());
+        state.set_agent_status(AgentStatus::MockSimulated);
+        assert_eq!(state.agent_status(), AgentStatus::MockSimulated);
+        assert_eq!(state.agent_status().label(), "Mock (simulated)");
+        assert_eq!(
+            state.agent_status().detail(),
+            "Mock adapter active (offline simulated responses)."
+        );
+        assert_eq!(
+            state.execution_context().agent_status,
+            AgentStatus::MockSimulated
+        );
     }
 }

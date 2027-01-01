@@ -5,6 +5,7 @@ mod shell;
 mod theme;
 mod ui_state;
 mod views;
+mod widgets;
 
 use gpui::{
     App, AppContext, Bounds, KeyBinding, QuitMode, SharedString, TitlebarOptions, WindowBounds,
